@@ -1,16 +1,20 @@
 # ==========================================================
 # Docker Compose - Resume Analyser (Full Stack + Database)
-# Tích hợp trọn gói MongoDB (có sẵn dữ liệu) + Backend + Frontend
+# MongoDB + Backend + Frontend (database mới khởi tạo sẽ trống)
 # ==========================================================
 
 services:
 
-  # --- Database MongoDB (Đã đóng gói sẵn 100% dữ liệu cv_screening) ---
+  # --- Database MongoDB ---
   mongodb:
-    image: mongo:latest
+    image: mongo:8.0
     container_name: resume-mongodb
-    ports:
-      - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ ping: 1 })"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
     volumes:
       # Lưu trữ các dữ liệu mới tạo thêm sau này
       - mongo-data:/data/db
@@ -20,41 +24,102 @@ services:
 
   # --- Backend (Spring Boot API) ---
   backend:
-    image: ${BACKEND_IMAGE:-antony1552006/resume-backend}:${VERSION:-latest}
+    image: ${BACKEND_IMAGE:-bacdepzaiz7/resume-backend}:${VERSION:-latest}
     build:
       context: ./backend
     container_name: resume-backend
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
     environment:
       # Kết nối trực tiếp tới container mongodb bên trên
-      - SPRING_MONGODB_URI=mongodb://100.122.93.91:27017/cv_screening
+      - SPRING_MONGODB_URI=${SPRING_MONGODB_URI:-mongodb://mongodb:27017/cv_screening}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in .env before starting containers}
+      - MANAGEMENT_SERVER_PORT=9091
+      - MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,prometheus
+    expose:
+      - "9091"
+    volumes:
+      - resume-uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9091/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
     depends_on:
-      - mongodb
+      mongodb:
+        condition: service_healthy
     networks:
       - resume-network
     restart: always
 
   # --- Frontend (React + Nginx) ---
   frontend:
-    image: ${FRONTEND_IMAGE:-antony1552006/resume-frontend}:${VERSION:-latest}
+    image: ${FRONTEND_IMAGE:-bacdepzaiz7/resume-frontend}:${VERSION:-latest}
     build:
       context: ./frontend
     container_name: resume-frontend
     ports:
       - "3000:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
     networks:
       - resume-network
     restart: always
 
-# Volume lưu trữ dữ liệu database
+  # --- Monitoring ---
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    ports:
+      - "127.0.0.1:9090:9090"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - backend
+    networks:
+      - resume-network
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.2.7
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    networks:
+      - resume-network
+    restart: unless-stopped
+
+# Persistent application and monitoring data
 volumes:
   mongo-data:
+  resume-uploads:
+  prometheus-data:
+  grafana-data:
 
 # Network kết nối 3 container
 networks:
   resume-network:
     name: resume-network
-    external: true

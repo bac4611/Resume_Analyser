@@ -1,4 +1,13 @@
 # Resume Analyser
 
-CI/CD setup, Jenkins prerequisites, GitHub webhook, deployment and troubleshooting:
-[docs/CI-CD.md](docs/CI-CD.md).
+Ứng dụng gồm frontend React/Vite, backend Spring Boot (Java 21), MongoDB và mobile.
+
+GitHub Actions kiểm thử/build frontend và backend, kiểm tra Docker build, sau đó
+push image lên Docker Hub `bacdepzaiz7` và deploy lên VPS qua SSH khi push
+nhánh `main` thành công. Cần [chuẩn bị VPS và SSH secrets](scripts/README.md)
+trước lần deploy đầu tiên.
+
+Xem [cấu trúc CI/CD và hướng dẫn cấu hình](.github/README.md).
+
+Docker Compose có sẵn Prometheus và Grafana với dashboard backend tự nạp.
+Xem [hướng dẫn monitoring](monitoring/README.md).

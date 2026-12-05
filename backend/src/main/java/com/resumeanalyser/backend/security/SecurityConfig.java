@@ -4,6 +4,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.core.env.Environment;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -37,7 +38,7 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http)
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, Environment environment)
             throws Exception {
 
         http
@@ -59,6 +60,14 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // Không để security che lỗi gốc của controller thành 401/403.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        // Scraping is anonymous only on the dedicated management listener.
+                        .requestMatchers(request ->
+                                environment.getProperty("management.server.port") != null
+                                && request.getLocalPort() == environment.getProperty(
+                                        "local.management.port", Integer.class, -1)
+                                && "GET".equals(request.getMethod())
+                                && "/actuator/prometheus".equals(request.getRequestURI()))
+                        .permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/auth/login",

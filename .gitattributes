@@ -1,4 +1,4 @@
-Jenkinsfile text eol=lf
+.github/workflows/*.yml text eol=lf
 *.sh text eol=lf
 backend/mvnw text eol=lf
 **/Dockerfile text eol=lf
