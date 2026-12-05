@@ -3,9 +3,11 @@ package com.resumeanalyser.backend.controller;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.resumeanalyser.backend.model.Job;
+import com.resumeanalyser.backend.model.CandidateProfile;
 import com.resumeanalyser.backend.model.RecruiterProfile;
 import com.resumeanalyser.backend.model.User;
 import com.resumeanalyser.backend.repository.JobRepository;
+import com.resumeanalyser.backend.repository.CandidateProfileRepository;
 import com.resumeanalyser.backend.repository.RecruiterProfileRepository;
 import com.resumeanalyser.backend.repository.UserRepository;
 import com.resumeanalyser.backend.security.JwtService;
@@ -73,6 +75,7 @@ class PostMergeBackendIntegrationTests {
     @Autowired MongoTemplate mongo;
     @Autowired JobRepository jobs;
     @Autowired RecruiterProfileRepository recruiterProfiles;
+    @Autowired CandidateProfileRepository candidateProfiles;
     @Autowired UserRepository users;
     @Autowired JwtService jwt;
     @Autowired PasswordEncoder encoder;
@@ -97,6 +100,7 @@ class PostMergeBackendIntegrationTests {
         recruiter = user("recruiter", "hr@test.invalid");
         otherRecruiter = user("recruiter", "other@test.invalid");
         candidate = user("candidate", "candidate@test.invalid");
+        candidateProfile(candidate);
         recruiterProfile = recruiterProfile(recruiter, "HR Test");
         otherRecruiterProfile = recruiterProfile(otherRecruiter, "Other HR");
         hrToken = jwt.generateToken(recruiter);
@@ -140,6 +144,17 @@ class PostMergeBackendIntegrationTests {
         profile.setCreatedAt(Instant.now());
         profile.setUpdatedAt(profile.getCreatedAt());
         return recruiterProfiles.save(profile);
+    }
+
+    private CandidateProfile candidateProfile(User user) {
+        CandidateProfile profile = new CandidateProfile();
+        profile.setId(new ObjectId());
+        profile.setUserId(new ObjectId(user.getId()));
+        profile.setFullName("Test Candidate");
+        profile.setPhone("0900000000");
+        profile.setCreatedAt(Instant.now());
+        profile.setUpdatedAt(profile.getCreatedAt());
+        return candidateProfiles.save(profile);
     }
 
     private Job job(RecruiterProfile owner, String title, String status, String city, boolean remote, Instant createdAt) {
@@ -273,30 +288,39 @@ class PostMergeBackendIntegrationTests {
         assertEquals(401, upload(null, "cv.pdf", "application/pdf", PDF).statusCode());
         Document response = ok(upload(candidateToken, "../../cv.pdf", "application/pdf", PDF), 201);
         assertFalse(response.containsKey("filePath"));
-        Document saved = mongo.getCollection("resumes").find(new Document("_id", new ObjectId(response.getString("id")))).first();
+        assertFalse(response.get("source", Document.class).containsKey("fileUrl"));
+        String cvId = response.getString("_id");
+        Document saved = mongo.getCollection("cvs").find(new Document("_id", new ObjectId(cvId))).first();
         assertNotNull(saved);
-        assertEquals(candidate.getId(), saved.getString("userId"));
-        Path stored = Path.of(saved.getString("filePath")).toAbsolutePath().normalize();
+        assertEquals(candidateProfiles.findByUserId(new ObjectId(candidate.getId())).orElseThrow().getId(),
+                saved.getObjectId("candidateId"));
+        Path stored = Path.of(saved.get("source", Document.class).getString("fileUrl")).toAbsolutePath().normalize();
         assertEquals(UPLOADS, stored.getParent());
         assertArrayEquals(PDF, Files.readAllBytes(stored));
-        ok(request("GET", "/api/resumes/" + response.getString("id"), candidateToken, null), 200);
-        ok(request("GET", "/api/resumes/" + response.getString("id"), otherToken, null), 400);
-        var mine = request("GET", "/api/resumes", candidateToken, null);
-        assertEquals(200, mine.statusCode());
-        assertEquals(1, Document.parse("{\"files\":" + mine.body() + "}").getList("files", Document.class).size());
-        assertEquals("[]", request("GET", "/api/resumes", otherToken, null).body());
+        String filePath = "/api/candidates/me/cvs/" + cvId + "/file";
+        var file = request("GET", filePath, candidateToken, null);
+        assertEquals(200, file.statusCode());
+        assertArrayEquals(PDF, file.body().getBytes(StandardCharsets.UTF_8));
+        User otherCandidate = user("candidate", "other-candidate@test.invalid");
+        candidateProfile(otherCandidate);
+        String otherCandidateToken = jwt.generateToken(otherCandidate);
+        assertEquals(404, request("GET", filePath, otherCandidateToken, null).statusCode());
+        assertEquals(403, request("GET", filePath, otherToken, null).statusCode());
+        assertEquals(401, request("GET", filePath, null, null).statusCode());
+        Document mine = ok(request("GET", "/api/candidates/me/cvs", candidateToken, null), 200);
+        assertEquals(1, mine.getList("content", Document.class).size());
+        Document others = ok(request("GET", "/api/candidates/me/cvs", otherCandidateToken, null), 200);
+        assertTrue(others.getList("content", Document.class).isEmpty());
     }
 
     @Test
-    void cvUploadEnforcesTypeSignatureAndFiveMegabyteFileLimit() throws Exception {
-        ok(upload(candidateToken, "cv.docx", "application/pdf", PDF), 400);
-        ok(upload(candidateToken, "cv.pdf", "text/plain", PDF), 400);
-        ok(upload(candidateToken, "cv.pdf", "application/pdf", "not PDF".getBytes(StandardCharsets.UTF_8)), 400);
+    void cvUploadEnforcesPdfSignatureAndFiveMegabyteFileLimit() throws Exception {
+        ok(upload(candidateToken, "cv.pdf", "application/pdf", "not PDF".getBytes(StandardCharsets.UTF_8)), 415);
         ok(upload(candidateToken, "cv.pdf", "application/pdf", new byte[0]), 400);
         byte[] limit = Arrays.copyOf(PDF, 5 * 1024 * 1024);
         ok(upload(candidateToken, "limit.pdf", "application/pdf", limit), 201);
-        ok(upload(candidateToken, "oversize.pdf", "application/pdf", Arrays.copyOf(limit, limit.length + 1)), 400);
-        assertEquals(1, mongo.getCollection("resumes").countDocuments());
+        ok(upload(candidateToken, "oversize.pdf", "application/pdf", Arrays.copyOf(limit, limit.length + 1)), 413);
+        assertEquals(1, mongo.getCollection("cvs").countDocuments());
     }
 
     @Test

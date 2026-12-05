@@ -102,9 +102,24 @@ Commit/push các thay đổi CI/CD lên main hoặc merge pull request vào main
 Vào GitHub **Actions → CI and Docker Hub**; job cuối là **Deploy to Ubuntu VPS**.
 Không cần clone repo trên VPS: pipeline tự chuyển Compose và thư mục monitoring.
 
-Cho phép cổng TCP 3000 trong firewall của nhà cung cấp VPS và firewall trên máy
-nếu có. Giữ cổng SSH đang dùng. Website sẽ ở `http://IP_VPS:3000`.
-Domain và HTTPS cần cấu hình reverse proxy riêng trước khi dùng công khai lâu dài.
+Ứng dụng phục vụ HTTP ở cổng 3000 trên VPS. Với Cloudflare Tunnel đang có,
+cấu hình published application route:
+
+| Trường | Giá trị |
+| --- | --- |
+| Public hostname | `resume.bacdz.shop` |
+| Service type | `HTTP` |
+| Service URL | `localhost:3000` |
+
+Website truy cập qua `https://resume.bacdz.shop`. Cấu hình này áp dụng khi
+`cloudflared` chạy trực tiếp trên cùng VPS. Nếu connector chạy trong container,
+`localhost` là container đó; cần trỏ tới frontend qua Docker network thay vì
+`localhost:3000`. Pipeline không thay đổi tunnel đang có và không cần token
+Cloudflare mới. Tunnel không yêu cầu mở inbound cổng 3000 trên firewall VPS.
+Giữ cổng SSH cho GitHub Actions kết nối deploy.
+
+Toàn bộ đường dẫn `/api/*` đi cùng hostname qua frontend Nginx tới backend,
+không cần công khai cổng backend hoặc tạo hostname API riêng.
 
 MongoDB không publish port; backend chỉ bind host `127.0.0.1:8081`, còn frontend
 gọi API qua Nginx trong Docker network. CV upload có volume `resume-uploads`.

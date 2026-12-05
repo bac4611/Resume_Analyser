@@ -41,8 +41,6 @@ Resume_Analyser/
 - Sau khi cả hai image được publish trên main, job deploy upload cấu hình
   qua SSH và chạy Compose trên VPS với tag chính xác `sha-<commit>`.
   Xem [chuẩn bị VPS và SSH secrets](../scripts/README.md) trước lần chạy đầu.
-- `sonar-project.properties` được giữ cho cấu hình phân tích riêng;
-  workflow hiện chưa chạy SonarQube/Quality Gate.
 
 ## Cấu hình GitHub và Docker Hub
 

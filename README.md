@@ -11,3 +11,6 @@ Xem [cấu trúc CI/CD và hướng dẫn cấu hình](.github/README.md).
 
 Docker Compose có sẵn Prometheus và Grafana với dashboard backend tự nạp.
 Xem [hướng dẫn monitoring](monitoring/README.md).
+
+Địa chỉ triển khai: `https://resume.bacdz.shop`, qua Cloudflare Tunnel tới
+`http://localhost:3000` trên VPS. Xem [cấu hình tunnel](scripts/README.md).
