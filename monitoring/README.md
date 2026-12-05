@@ -3,6 +3,8 @@
 Prometheus lấy metrics backend mỗi 15 giây qua
 `http://backend:9091/actuator/prometheus`. Grafana được provision datasource
 `http://prometheus:9090` và dashboard **Resume Analyser - Backend** tự động.
+Datasource dùng UID `resume-prometheus` để tái sử dụng datasource đang có trong
+volume Grafana production. Các panel dashboard tham chiếu cùng UID này.
 
 ## Chạy lần đầu
 
@@ -41,6 +43,9 @@ cho MongoDB, host/container hoặc metrics trình duyệt frontend.
 
 - Cổng management `9091` chỉ dùng trong Docker network, không publish lên host.
   API vẫn dùng cổng host `8081`; request metrics ẩn danh trên API bị chặn.
+  Vì vậy `curl http://127.0.0.1:8081/actuator/prometheus` trả 401 là đúng.
+  Lệnh kiểm tra metrics nội bộ ở phần chẩn đoán bên dưới phải trả HTTP 200.
+  Nginx trả 404 cho `/actuator` và `/actuator/*` trên website công khai.
 - Grafana `3001` và Prometheus `9090` chỉ bind `127.0.0.1` trên máy chạy Docker.
   Nếu chạy trên server, có thể dùng SSH tunnel từ máy cá nhân:
   `ssh -L 3001:127.0.0.1:3001 -L 9090:127.0.0.1:9090 user@server`.
@@ -51,6 +56,8 @@ cho MongoDB, host/container hoặc metrics trình duyệt frontend.
   cũ, đổi mật khẩu trong Grafana; đổi `.env` không reset mật khẩu đã lưu.
 - Dashboard được quản lý bằng JSON trong repo; chỉnh
   `monitoring/grafana/dashboards/backend.json` để lưu thay đổi lâu dài.
+- Prometheus và Grafana có healthcheck riêng. Deploy chỉ báo thành công sau
+  khi cả hai endpoint readiness/health đều đạt.
 
 ## Chẩn đoán
 

@@ -2,7 +2,9 @@ apiVersion: 1
 
 datasources:
   - name: Prometheus
-    uid: prometheus
+    # Reuse the datasource already present in the production Grafana volume.
+    uid: resume-prometheus
+    orgId: 1
     type: prometheus
     access: proxy
     url: http://prometheus:9090
