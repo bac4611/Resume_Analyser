@@ -72,6 +72,8 @@ jobs:
       - uses: actions/checkout@v6
       - name: Validate Compose
         run: docker compose config --quiet
+      - name: Validate production Compose
+        run: docker compose -f docker-compose.yml -f docker-compose.production.yml config --quiet
       - name: Validate Prometheus scrape configuration
         run: >-
           docker run --rm --entrypoint promtool

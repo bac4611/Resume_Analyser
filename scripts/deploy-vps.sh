@@ -39,9 +39,9 @@ ssh_options=(
 target="$VPS_USER@$VPS_HOST"
 
 # The archive contains configuration only; .env stays on the VPS.
-tar -czf "$ssh_directory/release.tar.gz" docker-compose.yml monitoring scripts/deploy-remote.sh
-ssh "${ssh_options[@]}" -p "$VPS_PORT" "$target" 'mkdir -p "$HOME/resume-analyser/releases"'
+tar -czf "$ssh_directory/release.tar.gz" docker-compose.yml docker-compose.production.yml monitoring scripts/deploy-remote.sh
+ssh "${ssh_options[@]}" -p "$VPS_PORT" "$target" 'test -w /opt/resume-analyser && mkdir -p /opt/resume-analyser/releases'
 scp "${ssh_options[@]}" -P "$VPS_PORT" "$ssh_directory/release.tar.gz" \
-  "$target:resume-analyser/releases/$GITHUB_SHA.tar.gz"
+  "$target:/opt/resume-analyser/releases/$GITHUB_SHA.tar.gz"
 ssh "${ssh_options[@]}" -p "$VPS_PORT" "$target" \
   "bash -s -- '$GITHUB_SHA'" < scripts/deploy-remote.sh

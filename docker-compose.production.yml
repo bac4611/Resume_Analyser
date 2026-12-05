@@ -1,0 +1,30 @@
+# Existing Resume VPS data is reused; missing volumes fail instead of creating
+# an empty replacement database. Requires Docker Compose 2.24.4 or newer.
+services:
+  mongodb:
+    image: ${MONGO_IMAGE:-mongo:7}
+  backend:
+    volumes: !override
+      - resume-uploads:/app/uploads/resumes
+  frontend:
+    ports: !override
+      - "127.0.0.1:3000:80"
+
+volumes:
+  mongo-data:
+    external: true
+    name: resume-backend_mongo-data
+  resume-uploads:
+    external: true
+    name: resume-backend_resume-uploads
+  prometheus-data:
+    external: true
+    name: prometheus-data
+  grafana-data:
+    external: true
+    name: grafana-data
+
+networks:
+  resume-network:
+    external: true
+    name: resume-network

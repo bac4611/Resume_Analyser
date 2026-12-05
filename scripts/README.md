@@ -39,30 +39,40 @@ gồm dòng BEGIN/END; workflow hiện dùng key deploy riêng không có passph
 
 ## 2. Tạo file cấu hình runtime trên VPS
 
-Chạy dưới đúng user `VPS_USER`; workflow sẽ tìm file trong home của user đó:
+Workflow deploy vào `/opt/resume-analyser`, thư mục do user `deploy` sở hữu.
+Trên VPS hiện tại thư mục và các file runtime đã có sẵn; giữ nguyên nội dung.
+Trên máy mới, quản trị viên chuẩn bị thư mục trước khi chạy bằng user deploy:
 
 ```sh
-mkdir -p "$HOME/resume-analyser"
-chmod 700 "$HOME/resume-analyser"
+sudo install -d -m 750 -o deploy -g deploy /opt/resume-analyser
 ```
 
 Nếu chưa có `.env`, tạo với hai secret ngẫu nhiên (không ghi đè file đã có):
 
 ```sh
-if [ ! -e "$HOME/resume-analyser/.env" ]; then
+if [ ! -e /opt/resume-analyser/.env ]; then
   (umask 077
    printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)"
    printf 'GRAFANA_ADMIN_USER=admin\n'
    printf 'GRAFANA_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-  ) > "$HOME/resume-analyser/.env"
+  ) > /opt/resume-analyser/.env
 fi
-chmod 600 "$HOME/resume-analyser/.env"
+chmod 600 /opt/resume-analyser/.env
 ```
 
-Mở `nano ~/resume-analyser/.env` khi cần xem mật khẩu Grafana hoặc thêm
+Mở `nano /opt/resume-analyser/.env` khi cần xem mật khẩu Grafana hoặc thêm
 `SPRING_MONGODB_URI` nếu dùng MongoDB bên ngoài. Không gửi nội dung file lên chat
 hoặc commit vào Git. Workflow giữ nguyên `.env` qua các lần deploy và đặt
 image/tag theo commit bằng biến môi trường.
+
+Nếu có `/opt/resume-analyser/backend.env`, Compose nạp file đó sau `.env` để
+dùng `JWT_SECRET` đang có, không sao chép hoặc hiển thị secret. Production dùng
+thêm `docker-compose.production.yml` (Compose >= 2.24.4): MongoDB giữ image
+`MONGO_IMAGE` hiện có, mặc định `mongo:7`; tái sử dụng external volumes
+`resume-backend_mongo-data`, `resume-backend_resume-uploads`, `prometheus-data`
+và `grafana-data`, cùng network `resume-network`. Upload volume được mount vào
+`/app/uploads/resumes` đúng với dữ liệu cũ. Nếu thiếu volume/network, deploy
+báo lỗi để quản trị viên kiểm tra, không tự tạo database thay thế.
 
 Nếu Docker Hub images là private, chạy `docker login -u bacdepzaiz7` một lần
 trên VPS bằng token có quyền pull; với images public không cần bước này.
@@ -134,17 +144,17 @@ Sau đó vào http://localhost:3001 hoặc http://localhost:9090 trên máy cá 
 ## 5. Vận hành và quay lại phiên bản trước
 
 Pipeline dùng Compose project name cố định `resume-analyser`. Release configs
-lưu ở `~/resume-analyser/releases/<commit>`, bản deploy đạt health checks được
-ghi vào `~/resume-analyser/current-version`. MongoDB, CV upload và monitoring
+lưu ở `/opt/resume-analyser/releases/<commit>`, bản deploy đạt health checks được
+ghi vào `/opt/resume-analyser/current-version`. MongoDB, CV upload và monitoring
 được lưu ở named volumes, độc lập với thư mục release.
 
 Trên VPS, xem trạng thái và logs của lần deploy thành công gần nhất:
 
 ```sh
-cd "$HOME/resume-analyser"
+cd /opt/resume-analyser
 commit=$(cat current-version)
-docker compose -p resume-analyser --env-file .env -f "releases/$commit/docker-compose.yml" ps
-docker compose -p resume-analyser --env-file .env -f "releases/$commit/docker-compose.yml" logs --tail=100 backend
+docker compose -p resume-analyser --env-file .env --env-file backend.env -f "releases/$commit/docker-compose.yml" -f "releases/$commit/docker-compose.production.yml" ps
+docker compose -p resume-analyser --env-file .env --env-file backend.env -f "releases/$commit/docker-compose.yml" -f "releases/$commit/docker-compose.production.yml" logs --tail=100 backend
 ```
 
 Job báo lỗi nếu pull thất bại hoặc health checks không đạt. Nó không tự rollback;
@@ -154,12 +164,12 @@ trong tab Actions khi cần chẩn đoán lần deploy đó.
 Để rollback, chọn commit đã deploy trước đó vẫn còn archive/image và chạy:
 
 ```sh
-bash "$HOME/resume-analyser/releases/OLD_FULL_COMMIT_SHA/scripts/deploy-remote.sh" OLD_FULL_COMMIT_SHA
+bash /opt/resume-analyser/releases/OLD_FULL_COMMIT_SHA/scripts/deploy-remote.sh OLD_FULL_COMMIT_SHA
 ```
 
 Rollback chỉ đổi image/cấu hình; không phục hồi dữ liệu MongoDB. Cần backup
 database và volume CV riêng. Archive/release cũ được giữ để rollback; dọn các
 bản không dùng khi cần thêm dung lượng, không xóa Docker volumes chứa dữ liệu.
 
-Nếu VPS đã chạy một Compose project cũ, cần lên kế hoạch chuyển volume/data
-trước khi dùng project name này; project name khác sẽ tạo volume dữ liệu mới.
+Production override dùng tên volume cũ rõ ràng, độc lập với Compose project name.
+Không chạy Compose base đơn lẻ trên VPS hiện tại vì sẽ tạo volume dữ liệu khác.
