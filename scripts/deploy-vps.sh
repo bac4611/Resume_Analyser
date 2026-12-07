@@ -40,8 +40,16 @@ target="$VPS_USER@$VPS_HOST"
 
 # The archive contains configuration only; .env stays on the VPS.
 tar -czf "$ssh_directory/release.tar.gz" docker-compose.yml docker-compose.production.yml monitoring scripts/deploy-remote.sh
-ssh "${ssh_options[@]}" -p "$VPS_PORT" "$target" 'test -w /opt/resume-analyser && mkdir -p /opt/resume-analyser/releases'
-scp "${ssh_options[@]}" -P "$VPS_PORT" "$ssh_directory/release.tar.gz" \
-  "$target:/opt/resume-analyser/releases/$GITHUB_SHA.tar.gz"
+# Use one authenticated SSH stream instead of separate SSH/SFTP connections.
+# Validate the complete archive before publishing it or starting deployment.
+# GITHUB_SHA is validated above; all remote paths are fixed and contain no spaces.
+archive_path="/opt/resume-analyser/releases/$GITHUB_SHA.tar.gz"
+remote_command="set -eu
+test -w /opt/resume-analyser
+mkdir -p /opt/resume-analyser/releases
+cat > $archive_path.part
+tar -tzf $archive_path.part > /dev/null
+mv -f -- $archive_path.part $archive_path
+tar -xOf $archive_path scripts/deploy-remote.sh | bash -s -- $GITHUB_SHA"
 ssh "${ssh_options[@]}" -p "$VPS_PORT" "$target" \
-  "bash -s -- '$GITHUB_SHA'" < scripts/deploy-remote.sh
+  "bash -o pipefail -c '$remote_command'" < "$ssh_directory/release.tar.gz"

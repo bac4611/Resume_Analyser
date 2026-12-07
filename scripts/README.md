@@ -111,6 +111,11 @@ Workflow bật `StrictHostKeyChecking=yes`, không tự tin cậy key lấy qua 
 Commit/push các thay đổi CI/CD lên main hoặc merge pull request vào main.
 Vào GitHub **Actions → CI and Docker Hub**; job cuối là **Deploy to Ubuntu VPS**.
 Không cần clone repo trên VPS: pipeline tự chuyển Compose và thư mục monitoring.
+Gói cấu hình đi qua stdin của một kết nối SSH duy nhất, không dùng SCP/SFTP.
+VPS kiểm tra archive hoàn chỉnh rồi mới chạy deploy. Host key vẫn được kiểm tra
+nghiêm ngặt; không thay đổi cấu hình SSH hoặc firewall để chuyển file.
+Các file monitoring trong release được đặt quyền đọc cho container chạy non-root;
+file runtime `.env` bên ngoài release vẫn giữ quyền `600`.
 
 Ứng dụng phục vụ HTTP ở cổng 3000 trên VPS. Với Cloudflare Tunnel đang có,
 cấu hình published application route:

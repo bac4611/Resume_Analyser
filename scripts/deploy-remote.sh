@@ -15,6 +15,11 @@ docker info > /dev/null
 docker compose version
 mkdir -p "$release_directory"
 tar -xzf "$deploy_root/releases/$commit.tar.gz" -C "$release_directory"
+# Archives may be extracted with a restrictive SSH umask. These files contain
+# public monitoring configuration and must be readable by non-root containers.
+# Runtime secrets remain outside the release and keep their restrictive modes.
+find "$release_directory/monitoring" -type d -exec chmod 755 {} +
+find "$release_directory/monitoring" -type f -exec chmod 644 {} +
 chmod 600 "$deploy_root/.env"
 
 export VERSION="sha-$commit"
