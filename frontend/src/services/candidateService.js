@@ -103,3 +103,6 @@ export const deleteCandidateCvApi = (cvId) =>
  */
 export const getCandidateCareerApi = ({ cvId, signal } = {}) =>
   request(`${CANDIDATE_API}/career${cvId ? `?${new URLSearchParams({ cvId })}` : ''}`, { signal });
+
+export const analyzeCandidateCvApi = (id) =>
+  request(`${CANDIDATE_API}/cvs/${encodeURIComponent(id)}/analyze`, { method: 'POST' });

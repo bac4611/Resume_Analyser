@@ -85,6 +85,7 @@ public class CandidateService {
     private final JobRepository jobRepository;
     private final MongoTemplate mongoTemplate;
     private final Path uploadStorageLocation;
+    private final CvExtractionService extraction;
 
     public CandidateService(
             CandidateProfileRepository profileRepository,
@@ -96,6 +97,7 @@ public class CandidateService {
             InterviewRepository interviewRepository,
             JobRepository jobRepository,
             MongoTemplate mongoTemplate,
+            CvExtractionService extraction,
             @Value("${app.upload.dir:uploads/resumes}") String uploadDir) {
         this.profileRepository = profileRepository;
         this.userRepository = userRepository;
@@ -106,6 +108,7 @@ public class CandidateService {
         this.interviewRepository = interviewRepository;
         this.jobRepository = jobRepository;
         this.mongoTemplate = mongoTemplate;
+        this.extraction = extraction;
         this.uploadStorageLocation = Paths.get(uploadDir).toAbsolutePath().normalize();
 
         try {
@@ -775,6 +778,7 @@ public class CandidateService {
 
         try {
             Cv saved = cvRepository.save(cv);
+            extraction.uploaded(saved.getId());
             return mapToCvSummaryDto(saved);
         } catch (RuntimeException ex) {
             try {
@@ -802,7 +806,8 @@ public class CandidateService {
             parseInfoDto = new CvSummaryDto.ParseInfoDto(
                     cv.getParseInfo().getStatus(),
                     cv.getParseInfo().getParsedAt(),
-                    cv.getParseInfo().getParserVersion()
+                    cv.getParseInfo().getParserVersion(),
+                    cv.getParseInfo().getError()
             );
         }
 
@@ -867,7 +872,8 @@ public class CandidateService {
                 cv.getParseInfo() != null ? new CareerDto.ParseInfoDto(
                         cv.getParseInfo().getStatus(),
                         cv.getParseInfo().getParsedAt(),
-                        cv.getParseInfo().getParserVersion()
+                        cv.getParseInfo().getParserVersion(),
+                        cv.getParseInfo().getError()
                 ) : null
         );
 

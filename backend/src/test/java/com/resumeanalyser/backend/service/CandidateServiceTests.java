@@ -245,6 +245,7 @@ class CandidateServiceTests {
     Path tempUploadDir;
 
     CandidateService candidateService;
+    @Mock CvExtractionService extraction;
 
     User activeCandidate;
     CandidateProfile existingProfile;
@@ -263,6 +264,7 @@ class CandidateServiceTests {
                 interviewRepository,
                 jobRepository,
                 mongoTemplate,
+                extraction,
                 tempUploadDir.toString()
         );
 

@@ -11,6 +11,7 @@ import {
   withdrawApplicationApi,
   getCandidateStatsApi,
   getCandidateCareerApi,
+  analyzeCandidateCvApi,
   getCandidateCvFileApi,
   deleteCandidateCvApi
 } from '../../services/candidateService';
@@ -93,6 +94,8 @@ const CandidateProfile = () => {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState(null);
   const [career, setCareer] = useState(null);
+  const [analyzingCv, setAnalyzingCv] = useState(false);
+  const [analysisNotice, setAnalysisNotice] = useState('');
   const [appPage, setAppPage] = useState(0);
   const [cvPage, setCvPage] = useState(0);
   const [appsPagination, setAppsPagination] = useState(null);
@@ -203,6 +206,38 @@ const CandidateProfile = () => {
   }, [token, revision]);
 
   // GET /applications?filter&page&size -> content render cards; metadata render phân trang.
+  useEffect(() => {
+    if (activeTab !== 'career' || career?.cv?.parseInfo?.status !== 'pending') return;
+    const controller = new AbortController();
+    let inFlight = false;
+    const refresh = async () => {
+      if (inFlight || document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        const result = await getCandidateCareerApi({ cvId: career.cv._id, signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setCareer(result);
+          if (result.cv?.parseInfo?.status !== 'pending') setAnalysisNotice('');
+        }
+      } catch (err) { if (!controller.signal.aborted) setAnalysisNotice(err.message); }
+      finally { inFlight = false; }
+    };
+    const timer = setInterval(refresh, 5000);
+    window.addEventListener('focus', refresh);
+    return () => { controller.abort(); clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, [activeTab, token, career?.cv?._id, career?.cv?.parseInfo?.status]);
+
+  const analyzeCv = async () => {
+    if (!career?.cv?._id || analyzingCv) return;
+    setAnalyzingCv(true); setAnalysisNotice('');
+    try {
+      await analyzeCandidateCvApi(career.cv._id);
+      setCareer(previous => ({ ...previous, cv: { ...previous.cv, parseInfo: { status: 'pending' } } }));
+      setAnalysisNotice('Đã gửi yêu cầu. Kết quả sẽ tự cập nhật sau khi phân tích xong.');
+    } catch (err) { setAnalysisNotice(err.message); }
+    finally { setAnalyzingCv(false); }
+  };
+
   // Đổi filter/page hủy request cũ để response cũ không ghi đè lựa chọn mới.
   useEffect(() => {
     const controller = new AbortController();
@@ -835,8 +870,15 @@ const CandidateProfile = () => {
                       </div>
 
                       <span className="resume-meta">
-                        Tải lên ngày {formatDate(cv.createdAt)}{cv.parseInfo?.status && ` • Trích xuất: ${cv.parseInfo.status}`}
+                        Tải lên ngày {formatDate(cv.createdAt)}{cv.parseInfo?.status && ` • Trích xuất: ${{ pending: 'Đang chờ phân tích', completed: 'Đã phân tích', failed: 'Phân tích thất bại' }[cv.parseInfo.status] || cv.parseInfo.status}`}
                       </span>
+                      {cv.parseInfo?.error && <p role="status">{{
+                        GEMINI_BUSY: 'Gemini đang quá tải. Hệ thống thử lại tối đa 3 lần.',
+                        GEMINI_UNAVAILABLE: 'Dịch vụ Gemini tạm thời không khả dụng.',
+                        GEMINI_QUOTA_EXCEEDED: 'Gemini đã hết quota hoặc bị giới hạn lượt gọi.',
+                        GEMINI_KEY_REJECTED: 'API key Gemini chưa hợp lệ hoặc chưa có quyền truy cập.',
+                        GEMINI_MODEL_UNAVAILABLE: 'Model Gemini không khả dụng.',
+                      }[cv.parseInfo.error] || 'Chưa thể phân tích CV. Xem chi tiết ở tab Kinh nghiệm & Kỹ năng.'}</p>}
                     </div>
                   </div>
 
@@ -931,7 +973,23 @@ const CandidateProfile = () => {
 
             {/* GET /career -> skills/experience/education/certificates từ CV mới nhất; chỉ đọc. */}
             {listLoading.career && <p role="status">Đang tải hồ sơ năng lực...</p>}
-            {career?.cv?.parseInfo?.status && <p>Trạng thái trích xuất: {career.cv.parseInfo.status}</p>}
+            {career?.cv && <div className="career-section-card">
+              <p role="status">Trạng thái trích xuất: {{ pending: 'Đang chờ hoặc đang phân tích', completed: 'Đã phân tích xong', failed: 'Phân tích thất bại' }[career.cv.parseInfo?.status] || 'Chưa phân tích'}</p>
+              {career.cv.parseInfo?.error && <p role="alert">{{
+                GEMINI_NOT_CONFIGURED: 'Backend chưa được cấu hình Gemini API key.',
+                GEMINI_BUSY: 'Gemini đang quá tải. Hệ thống sẽ tự thử lại tối đa 3 lần; nếu vẫn thất bại, hãy thử lại sau.',
+                GEMINI_UNAVAILABLE: 'Dịch vụ Gemini tạm thời không khả dụng. Hãy thử lại sau.',
+                GEMINI_KEY_REJECTED: 'Gemini từ chối API key hoặc tài khoản chưa có quyền truy cập.',
+                GEMINI_QUOTA_EXCEEDED: 'Gemini đã hết quota hoặc đang giới hạn lượt gọi. Hãy kiểm tra quota và billing trong AI Studio.',
+                GEMINI_MODEL_UNAVAILABLE: 'Model Gemini đang cấu hình không khả dụng với API key này.',
+                GEMINI_INVALID_REQUEST: 'Gemini không chấp nhận yêu cầu hoặc không đọc được PDF. Hãy kiểm tra model và tệp CV.',
+                CV_FILE_UNAVAILABLE: 'Không tìm thấy tệp PDF. Vui lòng tải lại CV.',
+              }[career.cv.parseInfo.error] || 'Chưa thể phân tích CV. Hãy thử lại hoặc tải lên PDF đọc được.'}</p>}
+              <button type="button" className="btn-action btn-action--secondary" disabled={analyzingCv} onClick={analyzeCv}>
+                {analyzingCv ? 'Đang gửi yêu cầu…' : career.cv.parseInfo?.status === 'completed' ? 'Phân tích lại CV' : 'Phân tích CV bằng AI'}
+              </button>
+              {analysisNotice && <p role="status">{analysisNotice}</p>}
+            </div>}
             {!listLoading.career && !errors.career && !career?.cv && <p>Chưa có CV để trích xuất thông tin.</p>}
             {career && <>
             {/* Kỹ năng trích xuất */}

@@ -65,6 +65,25 @@ const mount = (tab = 'applications') => render(
 );
 
 describe('CandidateProfile API integration', () => {
+  it('requests extraction for the displayed CV and refreshes extracted skills on focus', async () => {
+    routes.career = { ...routes.career, cv: { _id: 'cv1', fileName: 'An.pdf', parseInfo: { status: 'pending' } }, skills: [] };
+    mount('career');
+    fireEvent.click(await screen.findByRole('button', { name: 'Phân tích CV bằng AI' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/candidates/me/cvs/cv1/analyze', expect.objectContaining({ method: 'POST', headers: { Authorization: 'Bearer candidate-jwt' } })));
+    await screen.findByText(/Đã gửi yêu cầu/);
+    routes.career = { ...routes.career, cv: { ...routes.career.cv, parseInfo: { status: 'completed' } }, skills: [{ name: 'Gemini Java' }] };
+    fireEvent(window, new Event('focus'));
+    await screen.findByText('Gemini Java');
+    await screen.findByText('Trạng thái trích xuất: Đã phân tích xong');
+  });
+
+  it('shows quota failure instead of pretending extraction succeeded', async () => {
+    routes.career = { ...routes.career, cv: { _id: 'cv1', parseInfo: { status: 'failed', error: 'GEMINI_QUOTA_EXCEEDED' } } };
+    mount('career');
+    await screen.findByText(/Gemini đã hết quota/);
+    expect(screen.getByRole('button', { name: 'Phân tích CV bằng AI' })).toBeInTheDocument();
+  });
+
   it.each([
     ['shortlisted', 'Đạt vòng sơ loại'], ['interview', 'Phỏng vấn'],
     ['accepted', 'Trúng tuyển'], ['rejected', 'Đã bị từ chối']

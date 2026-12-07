@@ -369,7 +369,7 @@ class CandidateControllerTests {
                 cvId,
                 "CV Frontend",
                 new CvSummaryDto.SourceInfo("upload", "cv.pdf", "application/pdf"),
-                new CvSummaryDto.ParseInfoDto("completed", Instant.now(), "v1"),
+                new CvSummaryDto.ParseInfoDto("completed", Instant.now(), "v1", null),
                 List.of(new CvSummaryDto.SkillDto("React", "technical", "intermediate", 2)),
                 Instant.now(),
                 Instant.now(),

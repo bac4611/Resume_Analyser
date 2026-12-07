@@ -24,7 +24,8 @@ public record CvSummaryDto(
     public record ParseInfoDto(
             String status,
             Instant parsedAt,
-            String parserVersion
+            String parserVersion,
+            String error
     ) {}
 
     public record SkillDto(

@@ -195,6 +195,10 @@ public class Cv {
         private String status;
         private Instant parsedAt;
         private String parserVersion;
+        private String error;
+
+        public String getError() { return error; }
+        public void setError(String error) { this.error = error; }
 
         public ParseInfo() {
         }
