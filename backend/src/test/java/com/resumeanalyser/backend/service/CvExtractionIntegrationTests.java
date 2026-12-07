@@ -19,7 +19,7 @@ import com.resumeanalyser.backend.exception.*;
 import com.resumeanalyser.backend.model.User;
 
 @EnabledIfEnvironmentVariable(named="RESUME_TEST_MONGO_URI", matches=".+")
-@SpringBootTest(properties={"app.mail.enabled=false", "app.gemini.poll-ms=3600000", "logging.level.root=WARN"})
+@SpringBootTest(properties={"jwt.secret=cv-extraction-integration-test-key-at-least-32-bytes", "app.mail.enabled=false", "app.gemini.poll-ms=3600000", "logging.level.root=WARN"})
 class CvExtractionIntegrationTests {
     static final Path ROOT;
     static { try { ROOT = Files.createTempDirectory("cv-extraction-test-"); } catch(Exception e) { throw new RuntimeException(e); } }
