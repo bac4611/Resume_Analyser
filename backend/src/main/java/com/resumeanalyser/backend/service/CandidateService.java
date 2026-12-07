@@ -3,6 +3,9 @@ package com.resumeanalyser.backend.service;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -35,6 +38,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.resumeanalyser.backend.dto.PageResponse;
 import com.resumeanalyser.backend.dto.candidate.CandidateApplicationDto;
+import com.resumeanalyser.backend.dto.candidate.ApplicationEligibilityDto;
 import com.resumeanalyser.backend.dto.candidate.CareerDto;
 import com.resumeanalyser.backend.dto.candidate.CvSummaryDto;
 import com.resumeanalyser.backend.dto.candidate.ProfileDto;
@@ -260,9 +264,9 @@ public class CandidateService {
         for (Application app : applications) {
             String status = app.getStatus() != null ? app.getStatus() : "";
             switch (status) {
-                case "applied" -> applied++;
-                case "reviewing", "shortlisted" -> reviewing++;
-                case "interview_scheduled" -> interview++;
+                case "applied", "pending" -> applied++;
+                case "screening", "reviewing", "shortlisted" -> reviewing++;
+                case "interview", "interview_scheduled" -> interview++;
                 case "accepted" -> accepted++;
                 case "rejected" -> rejected++;
                 case "withdrawn" -> withdrawn++;
@@ -336,9 +340,9 @@ public class CandidateService {
         Criteria criteria = Criteria.where("candidateId").is(profile.getId());
         String f = filter.toLowerCase();
         switch (f) {
-            case "applied" -> criteria.and("status").is("applied");
-            case "reviewing" -> criteria.and("status").in("reviewing", "shortlisted");
-            case "interview" -> criteria.and("status").is("interview_scheduled");
+            case "applied" -> criteria.and("status").in("applied", "pending");
+            case "reviewing" -> criteria.and("status").in("screening", "reviewing", "shortlisted");
+            case "interview" -> criteria.and("status").in("interview", "interview_scheduled");
             case "accepted" -> criteria.and("status").is("accepted");
             case "rejected" -> criteria.and("status").is("rejected");
             case "withdrawn" -> criteria.and("status").is("withdrawn");
@@ -366,6 +370,69 @@ public class CandidateService {
                 .toList();
 
         return new PageResponse<>(dtoList, page, size, total, totalPages, last);
+    }
+
+    public CandidateApplicationDto getApplication(User user, String applicationId) {
+        verifyCandidateAccess(user);
+        ObjectId id = parseObjectId(applicationId, "applicationId");
+        CandidateProfile profile = resolveProfile(user);
+        Application application = applicationRepository.findById(id)
+                .filter(app -> profile != null && profile.getId().equals(app.getCandidateId()))
+                .orElseThrow(() -> new NotFoundException("APPLICATION_NOT_FOUND", "Không tìm thấy đơn ứng tuyển trong tài khoản này."));
+        return mapToApplicationDto(application);
+    }
+
+    public ApplicationEligibilityDto getApplicationEligibility(User user, String jobId) {
+        CandidateProfile profile = resolveProfile(user);
+        ObjectId jobObjectId = parseObjectId(jobId, "jobId");
+        if (profile == null) return new ApplicationEligibilityDto(true, null);
+        return applicationRepository.findByJobIdAndCandidateId(jobObjectId, profile.getId())
+                .map(app -> new ApplicationEligibilityDto(false, app.getId().toHexString()))
+                .orElseGet(() -> new ApplicationEligibilityDto(true, null));
+    }
+
+    public CandidateApplicationDto createApplication(User user, String jobId, String cvId) {
+        CandidateProfile profile = requireProfile(user);
+        ObjectId jobObjectId = parseObjectId(jobId, "jobId");
+        ObjectId cvObjectId = parseObjectId(cvId, "cvId");
+        Job job = jobRepository.findById(jobObjectId)
+                .orElseThrow(() -> new NotFoundException("JOB_NOT_FOUND", "Không tìm thấy tin tuyển dụng."));
+        Instant now = Instant.now();
+        if (!"published".equals(job.getStatus()) || (job.getDeadline() != null && !job.getDeadline().isAfter(now))) {
+            throw new ConflictException("JOB_CLOSED", "Tin tuyển dụng đã đóng hoặc hết hạn nhận hồ sơ.");
+        }
+        Cv cv = cvRepository.findById(cvObjectId)
+                .filter(item -> profile.getId().equals(item.getCandidateId()))
+                .orElseThrow(() -> new NotFoundException("CV_NOT_FOUND", "Không tìm thấy CV của bạn."));
+        if (cv.getSource() == null || cv.getSource().getFileUrl() == null
+                || !Files.isRegularFile(Paths.get(cv.getSource().getFileUrl()))) {
+            throw new ConflictException("CV_FILE_UNAVAILABLE", "Tệp CV không còn tồn tại. Vui lòng tải lại CV.");
+        }
+        if (applicationRepository.findByJobIdAndCandidateId(jobObjectId, profile.getId()).isPresent()) {
+            throw new ConflictException("ALREADY_APPLIED", "Bạn đã ứng tuyển công việc này. Xem trong Đơn đã ứng tuyển.");
+        }
+        Application application = new Application();
+        // Stable identity plus insert (not save) rejects simultaneous submissions without overwriting an existing CV/status.
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest((profile.getId().toHexString() + ":" + jobObjectId.toHexString()).getBytes(StandardCharsets.UTF_8));
+            application.setId(new ObjectId(Arrays.copyOf(digest, 12)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+        application.setCandidateId(profile.getId());
+        application.setJobId(jobObjectId);
+        application.setCvId(cvObjectId);
+        application.setStatus("applied");
+        application.setAppliedAt(now);
+        application.setUpdatedAt(now);
+        application.setStatusHistory(List.of(new Application.StatusChange(
+                "applied", now, parseObjectId(user.getId(), "userId"), "Ứng viên gửi hồ sơ")));
+        try {
+            return mapToApplicationDto(applicationRepository.insert(application));
+        } catch (DuplicateKeyException ex) {
+            throw new ConflictException("ALREADY_APPLIED", "Bạn đã ứng tuyển công việc này. Xem trong Đơn đã ứng tuyển.");
+        }
     }
 
     public CandidateApplicationDto withdrawApplication(User user, String applicationId) {
@@ -511,7 +578,7 @@ public class CandidateService {
 
         // Interview: only if status is "interview_scheduled"
         CandidateApplicationDto.InterviewInfo interviewInfo = null;
-        if ("interview_scheduled".equalsIgnoreCase(app.getStatus()) && app.getId() != null) {
+        if (("interview_scheduled".equalsIgnoreCase(app.getStatus()) || "interview".equalsIgnoreCase(app.getStatus())) && app.getId() != null) {
             Instant now = Instant.now();
             // Upcoming nearest (scheduledAt >= now, scheduledAt ASC, _id ASC)
             Query upcomingQ = Query.query(Criteria.where("applicationId").is(app.getId())

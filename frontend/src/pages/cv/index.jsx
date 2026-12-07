@@ -1,46 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   validateResumeFile,
-  uploadResumeApi,
-  getResumesApi
+  uploadResumeApi
 } from '../../services/resumeService';
+import { createApplicationApi, getApplicationEligibilityApi, getCandidateCvsApi, getCandidateProfileApi, updateCandidateProfileApi } from '../../services/candidateService';
+import { getJobDetailApi } from '../../services/jobsService';
+import { getJobAvailability } from '../../ultis/jobAvailability';
 import './index.css';
-
-// Dữ liệu mẫu phủ ca biên (tên dài cắt giữa giữ đuôi .pdf, tệp đã tải xong, tệp vượt quá 5MB bị từ chối)
-const INITIAL_SAMPLE_ITEMS = [
-  {
-    id: 'sample-1',
-    originalFileName:
-      'Nguyen-Thanh-An-Senior-Frontend-Developer-Resume-2026-Cap-Nhat.pdf',
-    fileSize: 1542031,
-    status: 'uploaded',
-    progress: 100,
-    uploadedAtLabel: '11/10',
-    errorMessage: null,
-    fileObject: null
-  },
-  {
-    id: 'sample-2',
-    originalFileName: 'CV_Ung_Tuyen_Java_Spring_Boot_Developer.pdf',
-    fileSize: 2411724,
-    status: 'uploaded',
-    progress: 100,
-    uploadedAtLabel: '10/10',
-    errorMessage: null,
-    fileObject: null
-  },
-  {
-    id: 'sample-3',
-    originalFileName: 'Ho_So_Nang_Luc_Portfolio_Full_Resolution.pdf',
-    fileSize: 7130316,
-    status: 'rejected',
-    progress: 0,
-    uploadedAtLabel: null,
-    errorMessage: 'Quá 5 MB (tệp nặng 6,8 MB)',
-    fileObject: null
-  }
-];
 
 /**
  * Định dạng dung lượng tệp sang MB/KB theo chuẩn tiếng Việt (dấu phẩy thập phân)
@@ -97,44 +64,137 @@ const splitFileNameMiddle = (fileName = '') => {
 
 const CVUploadPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const jobId = searchParams.get('jobId');
   const fileInputRef = useRef(null);
   const dropzoneLabelRef = useRef(null);
 
-  const [fileItems, setFileItems] = useState(INITIAL_SAMPLE_ITEMS);
+  const [fileItems, setFileItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const [job, setJob] = useState(null);
+  const [jobError, setJobError] = useState('');
+  const [selectedCvId, setSelectedCvId] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const [submitError, setSubmitError] = useState(null);
+  const [submitted, setSubmitted] = useState(false);
+  const [eligibility, setEligibility] = useState(null);
+  const [eligibilityError, setEligibilityError] = useState('');
+  const [needsProfile, setNeedsProfile] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
 
   // Tự động đồng bộ danh sách CV thật từ Backend nếu đã đăng nhập
   useEffect(() => {
     let isMounted = true;
-    const token = localStorage.getItem('token');
-    if (!token) return undefined;
-
-    getResumesApi()
-      .then((serverList) => {
-        if (!isMounted || !Array.isArray(serverList) || serverList.length === 0) {
-          return;
-        }
+    setLoading(true);
+    setLoadError(null);
+    // Load every page so an older CV can also be selected.
+    const loadCvs = async () => {
+      try {
+        await getCandidateProfileApi();
+        if (isMounted) setNeedsProfile(false);
+      } catch (err) {
+        if (err.code !== 'PROFILE_NOT_FOUND') throw err;
+        if (isMounted) setNeedsProfile(true);
+        return [];
+      }
+      let page = 0;
+      const items = [];
+      let result;
+      do {
+        result = await getCandidateCvsApi({ page, size: 100 });
+        items.push(...result.content);
+        page++;
+      } while (!result.last && page < result.totalPages);
+      return items;
+    };
+    loadCvs().then((serverList) => {
+        if (!isMounted) return;
         const mapped = serverList.map((item) => ({
-          id: item.id,
-          originalFileName: item.originalFileName || 'CV_Ung_Vien.pdf',
-          fileSize: item.fileSize || 0,
+          id: item._id,
+          originalFileName: item.source?.fileName || item.title,
+          fileSize: null,
+          canSelect: item.canViewFile,
           status: 'uploaded',
           progress: 100,
-          uploadedAtLabel: formatUploadedDate(item.uploadedAt),
+          uploadedAtLabel: formatUploadedDate(item.createdAt),
           errorMessage: null,
           fileObject: null
         }));
         setFileItems(mapped);
       })
-      .catch(() => {
-        // Giữ nguyên danh sách mẫu nếu chưa kết nối được Backend
-      });
+      .catch((err) => { if (isMounted) setLoadError(err); })
+      .finally(() => { if (isMounted) setLoading(false); });
 
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [revision]);
+
+  useEffect(() => {
+    let current = true;
+    setJob(null);
+    setJobError('');
+    setSubmitted(false);
+    setSubmitError(null);
+    if (jobId) {
+      getJobDetailApi(jobId)
+        .then((data) => { if (current) setJob(data); })
+        .catch((err) => { if (current) setJobError(err.message); });
+    }
+    return () => { current = false; };
+  }, [jobId]);
+
+  useEffect(() => {
+    let current = true;
+    setEligibility(null);
+    setEligibilityError('');
+    if (jobId) getApplicationEligibilityApi(jobId)
+      .then((result) => { if (current) setEligibility(result); })
+      .catch((err) => { if (current) setEligibilityError(err.message); });
+    return () => { current = false; };
+  }, [jobId, revision]);
+
+  const jobClosed = job && !getJobAvailability(job).canApply;
+  const uploading = fileItems.some((item) => item.status === 'uploading');
+  const selectedCv = fileItems.find((item) => item.id === selectedCvId
+    && item.status === 'uploaded' && item.canSelect);
+
+  const sendApplication = async (event) => {
+    event.preventDefault();
+    if (!job || !selectedCv || !eligibility?.canApply || jobClosed || uploading || submittingRef.current || submitted) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      await createApplicationApi({ jobId, cvId: selectedCvId });
+      setSubmitted(true);
+    } catch (err) {
+      setSubmitError(err);
+      if (err.code === 'ALREADY_APPLIED') setEligibility({ canApply: false });
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const saveProfile = async (event) => {
+    event.preventDefault();
+    setSavingProfile(true);
+    setProfileError('');
+    try {
+      await updateCandidateProfileApi({ fullName: fullName.trim(), phone: '', location: { city: '', country: '' } });
+      setRevision((value) => value + 1);
+    } catch (err) { setProfileError(err.message); }
+    finally { setSavingProfile(false); }
+  };
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -175,6 +235,7 @@ const CVUploadPage = () => {
               id: created.id || created._id || itemId,
               originalFileName: created.originalFileName || created.source?.fileName || file.name,
               fileSize: created.fileSize || file.size,
+              canSelect: created.canViewFile,
               status: 'uploaded',
               progress: 100,
               uploadedAtLabel: formatUploadedDate(created.uploadedAt || created.createdAt),
@@ -183,7 +244,7 @@ const CVUploadPage = () => {
             : it
         )
       );
-
+      if (jobId) setSelectedCvId(created._id || created.id);
       showToast('Đã tải lên 1 bản CV');
     } catch (err) {
       clearInterval(progressTimer);
@@ -206,6 +267,7 @@ const CVUploadPage = () => {
 
   // Xử lý danh sách tệp khi người dùng chọn hoặc kéo thả
   const processSelectedFiles = async (fileList) => {
+    if (loading || loadError || needsProfile || submittingRef.current || submitted) return;
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
@@ -280,7 +342,7 @@ const CVUploadPage = () => {
     processSelectedFiles(e.dataTransfer.files);
   };
 
-  // Xoá dòng tệp lỗi / huỷ tải và giữ focus hợp lệ (luật I31)
+  // Xoá dòng tệp lỗi và giữ focus hợp lệ.
   const handleRemoveItem = (id) => {
     setFileItems((prev) => prev.filter((item) => item.id !== id));
     requestAnimationFrame(() => {
@@ -290,7 +352,7 @@ const CVUploadPage = () => {
 
   const handleRetryItem = (item) => {
     if (item.isAuthError) {
-      navigate('/login');
+      navigate('/login', { state: { from: location } });
       return;
     }
     if (item.fileObject) {
@@ -303,11 +365,39 @@ const CVUploadPage = () => {
       <div className="cv-upload-container">
         {/* Đầu trang: Đúng một thẻ h1 */}
         <header className="cv-page-header">
-          <h1 className="cv-page-title">Tải lên &amp; Quản lý CV</h1>
+          <h1 className="cv-page-title">{jobId ? 'Ứng tuyển công việc' : 'Tải lên & Quản lý CV'}</h1>
           <p className="cv-page-subtitle">
-            Tải hồ sơ định dạng PDF để hệ thống kiểm định an toàn và phân tích mức độ phù hợp với công việc.
+            {jobId ? 'Chọn CV đã có hoặc tải CV mới, sau đó gửi đơn ứng tuyển.' : 'Tải và quản lý CV định dạng PDF. Chọn một công việc để gửi đơn ứng tuyển.'}
           </p>
         </header>
+
+        {jobId && <section className="cv-application-context" aria-label="Công việc ứng tuyển">
+          {jobError ? <p role="alert">{jobError}</p> : !job ? <p role="status">Đang tải công việc…</p> : <>
+            <h2>{job.title}</h2>
+            <Link to={`/candidate/jobs/${encodeURIComponent(jobId)}`}>Xem lại tin tuyển dụng</Link>
+            {jobClosed && <p role="alert">Tin tuyển dụng đã đóng hoặc hết hạn nhận hồ sơ.</p>}
+          </>}
+          <Link to="/candidate">Chọn công việc khác</Link>
+        </section>}
+
+        {submitted ? <section className="cv-upload-card cv-application-result" role="status">
+          <h2>Gửi đơn ứng tuyển thành công</h2>
+          <p>Hồ sơ của bạn đã được gửi cho vị trí {job?.title}.</p>
+          <Link className="btn btn-primary" to="/candidate/profile?tab=applications">Xem đơn đã ứng tuyển</Link>
+          <Link to="/candidate">Tiếp tục tìm việc</Link>
+        </section> : <>
+        {needsProfile && <form className="cv-profile-form" onSubmit={saveProfile}>
+          <p>Thêm họ tên để tạo hồ sơ ứng viên trước khi tải CV.</p>
+          <label htmlFor="candidate-full-name">Họ và tên</label>
+          <input id="candidate-full-name" required maxLength={120} value={fullName} onChange={(event) => setFullName(event.target.value)} />
+          {profileError && <p role="alert">{profileError}</p>}
+          <button type="submit" className="btn btn-primary" disabled={savingProfile}>{savingProfile ? 'Đang lưu…' : 'Lưu và tiếp tục'}</button>
+        </form>}
+        {loadError && <div className="cv-load-error" role="alert">
+          <p>{loadError.message}</p>
+          {loadError.status === 401 ? <button className="btn btn-secondary" onClick={() => navigate('/login', { state: { from: location } })}>Đăng nhập lại</button>
+            : <button className="btn btn-secondary" onClick={() => setRevision((value) => value + 1)}>Thử tải lại</button>}
+        </div>}
 
         {/* Card duy nhất: Khung kéo thả ở trên, danh sách tệp ở dưới (components/file-upload.md) */}
         <section className="cv-upload-card" aria-label="Khu vực tải tệp CV">
@@ -315,6 +405,7 @@ const CVUploadPage = () => {
             ref={dropzoneLabelRef}
             tabIndex={0}
             className={`cv-dropzone ${isDragging ? 'is-dragging' : ''}`}
+            aria-disabled={loading || Boolean(loadError) || needsProfile || submitting}
             onDragEnter={handleDragEnter}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
@@ -331,12 +422,13 @@ const CVUploadPage = () => {
               type="file"
               accept=".pdf,application/pdf"
               multiple
+              disabled={loading || Boolean(loadError) || needsProfile || submitting}
               className="cv-sr-only"
               onChange={handleFileChange}
             />
 
             <p className="cv-dropzone-title">
-              {isDragging ? 'Thả tệp để tải lên' : 'Kéo thả tài liệu CV vào đây'}
+              {needsProfile ? 'Hoàn tất họ tên để tải CV' : isDragging ? 'Thả tệp để tải lên' : 'Kéo thả tài liệu CV vào đây'}
             </p>
             <p className="cv-dropzone-hint">
               Định dạng PDF (.pdf). Tối đa 5 MB mỗi tệp
@@ -365,7 +457,7 @@ const CVUploadPage = () => {
           </label>
 
           {/* Danh sách tệp CV */}
-          {fileItems.length === 0 ? (
+          {loading ? <p role="status">Đang tải danh sách CV…</p> : !loadError && fileItems.length === 0 ? (
             <p className="cv-empty-text">Chưa có bản CV nào được tải lên</p>
           ) : (
             <ul className="cv-file-list" aria-label="Danh sách tệp CV">
@@ -376,6 +468,13 @@ const CVUploadPage = () => {
 
                 return (
                   <li key={item.id} className="cv-file-row">
+                    {jobId && item.status === 'uploaded' && <label className="cv-select-control"><input
+                      type="radio" name="applicationCv" value={item.id}
+                      aria-label={`Chọn CV ${item.originalFileName}`}
+                      checked={selectedCvId === item.id}
+                      disabled={!item.canSelect || submitting}
+                      onChange={() => setSelectedCvId(item.id)}
+                    /><span className="cv-sr-only">Chọn CV {item.originalFileName}</span></label>}
                     {/* Icon file-text: 20px, 1 màu trung tính, đường viền tờ giấy khép kín */}
                     <svg
                       className="cv-file-icon"
@@ -455,7 +554,7 @@ const CVUploadPage = () => {
                               <path d="m9 12 2 2 4-4" />
                             </svg>
                             <span>
-                              Đã tải xong · {formatFileSize(item.fileSize)}
+                              {item.canSelect ? 'Đã tải xong' : 'Tệp không khả dụng'}{item.fileSize ? ` · ${formatFileSize(item.fileSize)}` : ''}
                               {item.uploadedAtLabel
                                 ? ` · ${item.uploadedAtLabel}`
                                 : ''}
@@ -489,7 +588,7 @@ const CVUploadPage = () => {
 
                     {/* Cột phải rộng cố định 32px (w-8) ở mọi dòng để giữ thẳng cột */}
                     <div className="cv-file-action">
-                      {item.status !== 'uploaded' && (
+                      {item.status !== 'uploaded' && item.status !== 'uploading' && (
                         <button
                           type="button"
                           className="cv-remove-btn"
@@ -523,6 +622,20 @@ const CVUploadPage = () => {
             </ul>
           )}
         </section>
+        {jobId ? <form className="cv-application-footer" onSubmit={sendApplication}>
+          {eligibilityError ? <div role="alert"><p>{eligibilityError}</p><button type="button" className="btn btn-secondary" onClick={() => setRevision((value) => value + 1)}>Kiểm tra lại quyền ứng tuyển</button></div>
+            : !eligibility ? <p role="status">Đang kiểm tra đơn ứng tuyển cho công việc này…</p>
+            : !eligibility.canApply && !submitError && <div role="alert"><p>Bạn đã ứng tuyển công việc này. Mỗi công việc chỉ được gửi một đơn, kể cả khi đơn đã bị từ chối hoặc đang chờ xử lý.</p><Link to="/candidate/profile?tab=applications">Xem đơn đã ứng tuyển</Link></div>}
+          {submitError && <div role="alert"><p>{submitError.message}</p>
+            {submitError.status === 401 && <button type="button" className="btn btn-secondary" onClick={() => navigate('/login', { state: { from: location } })}>Đăng nhập lại</button>}
+            {submitError.code === 'ALREADY_APPLIED' && <Link to="/candidate/profile?tab=applications">Xem đơn đã ứng tuyển</Link>}
+          </div>}
+          <p>{selectedCv ? `CV sẽ gửi: ${selectedCv.originalFileName}` : 'Vui lòng chọn một CV để gửi ứng tuyển.'}</p>
+          <button className="btn btn-primary" type="submit" disabled={!job || !eligibility?.canApply || jobClosed || !selectedCv || submitting || uploading || loading || Boolean(loadError)}>
+            {submitting ? 'Đang gửi hồ sơ…' : 'Gửi đơn ứng tuyển'}
+          </button>
+        </form> : <div className="cv-application-footer"><Link className="btn btn-primary" to="/candidate">Tìm việc để ứng tuyển</Link><Link to="/candidate/profile?tab=resumes">Xem CV trong hồ sơ</Link></div>}
+        </>}
       </div>
 
       {/* Toast thông báo khi hoàn tất lượt tải */}

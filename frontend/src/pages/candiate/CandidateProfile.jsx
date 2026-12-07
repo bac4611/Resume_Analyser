@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import Avatar from '../../components/Avatar';
 import {
   getCandidateProfileApi,
   updateCandidateProfileApi,
   getCandidateApplicationsApi,
+  getCandidateApplicationApi,
   getCandidateCvsApi,
   withdrawApplicationApi,
   getCandidateStatsApi,
@@ -49,7 +50,7 @@ const formatDateTime = (dateString) => {
 };
 
 const FILTERS = { all: 'Tất cả', interview: 'Phỏng vấn', reviewing: 'Đang duyệt',
-  applied: 'Đã nộp', accepted: 'Trúng tuyển', rejected: 'Chưa phù hợp', withdrawn: 'Đã rút' };
+  applied: 'Đã nộp', accepted: 'Trúng tuyển', rejected: 'Bị từ chối', withdrawn: 'Đã rút' };
 const toForm = (profile) => ({
   fullName: profile?.fullName || '', phone: profile?.phone || '',
   city: profile?.location?.city || '', country: profile?.location?.country || ''
@@ -65,15 +66,19 @@ const Pagination = ({ data, page, onChange }) => data?.totalPages > 1 && (
 const STATUS_LABELS = {
   applied: { label: 'Đã nộp đơn', className: 'app-status-badge--applied' },
   reviewing: { label: 'Đang duyệt hồ sơ', className: 'app-status-badge--reviewing' },
+  screening: { label: 'Đang duyệt hồ sơ', className: 'app-status-badge--reviewing' },
+  pending: { label: 'Đã nộp đơn', className: 'app-status-badge--applied' },
   shortlisted: { label: 'Đạt vòng sơ loại', className: 'app-status-badge--reviewing' },
   interview_scheduled: { label: 'Lịch phỏng vấn', className: 'app-status-badge--interview_scheduled' },
+  interview: { label: 'Phỏng vấn', className: 'app-status-badge--interview_scheduled' },
   accepted: { label: 'Trúng tuyển', className: 'app-status-badge--accepted' },
-  rejected: { label: 'Chưa phù hợp', className: 'app-status-badge--rejected' },
+  rejected: { label: 'Đã bị từ chối', className: 'app-status-badge--rejected' },
   withdrawn: { label: 'Đã rút', className: 'app-status-badge--rejected' },
 };
 
 const CandidateProfile = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user, token, logout, updateUser } = useAuth();
 
@@ -97,6 +102,14 @@ const CandidateProfile = () => {
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const applicationId = searchParams.get('applicationId');
+  const [emailApplication, setEmailApplication] = useState(null);
+  const [emailError, setEmailError] = useState(null);
+  const [emailLoading, setEmailLoading] = useState(false);
+  const loginForResult = () => {
+    logout();
+    navigate('/login', { replace: true, state: { from: location } });
+  };
   const [pdfUrl, setPdfUrl] = useState(null);
 
   // Modals
@@ -142,6 +155,35 @@ const CandidateProfile = () => {
     return () => controller.abort();
   }, [token, revision]);
 
+  // An email identifies an application, never grants access to another candidate's data.
+  useEffect(() => {
+    if (!applicationId || !token) return;
+    const controller = new AbortController();
+    setEmailApplication(null);
+    setEmailError(null);
+    setEmailLoading(true);
+    const load = async () => {
+      try {
+        const result = await getCandidateApplicationApi(applicationId, controller.signal);
+        if (!controller.signal.aborted) { setEmailApplication(result); setEmailError(null); }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          if (err.status === 401) {
+            logout();
+            navigate('/login', { replace: true, state: { from: location } });
+          } else setEmailError(err.status === 404 || err.status === 403
+            ? 'Đơn trong email không thuộc tài khoản đang đăng nhập hoặc không còn tồn tại. Vui lòng đăng nhập bằng tài khoản nhận thư.'
+            : err.message);
+        }
+      } finally { if (!controller.signal.aborted) setEmailLoading(false); }
+    };
+    load();
+    const refresh = () => { if (document.visibilityState === 'visible') load(); };
+    window.addEventListener('focus', refresh);
+    const timer = setInterval(refresh, 15000);
+    return () => { controller.abort(); clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, [token, applicationId, revision]);
+
   // GET /stats và /career độc lập: một API lỗi không làm mất dữ liệu phần khác.
   // career lấy CV mới nhất do backend chọn; không suy ra từ trang danh sách CV.
   useEffect(() => {
@@ -164,20 +206,48 @@ const CandidateProfile = () => {
   // Đổi filter/page hủy request cũ để response cũ không ghi đè lựa chọn mới.
   useEffect(() => {
     const controller = new AbortController();
-    setListLoading((prev) => ({ ...prev, applications: true }));
-    setErrors((prev) => ({ ...prev, applications: null }));
-    setApplications([]);
-    setAppsPagination(null);
-    getCandidateApplicationsApi({ filter: appFilter, page: appPage, signal: controller.signal })
-      .then((data) => {
+    let inFlight = false;
+    const loadApplications = async (background = false) => {
+      if (inFlight || controller.signal.aborted) return;
+      inFlight = true;
+      if (!background) {
+        setListLoading((prev) => ({ ...prev, applications: true }));
+        setApplications([]);
+        setAppsPagination(null);
+      }
+      try {
+        const data = await getCandidateApplicationsApi({ filter: appFilter, page: appPage, signal: controller.signal });
         if (controller.signal.aborted) return;
         if (appPage > 0 && data.content.length === 0) { setAppPage(appPage - 1); return; }
         setApplications(data.content);
         setAppsPagination(data);
-      }).catch((err) => { if (!controller.signal.aborted) setErrors((prev) => ({ ...prev, applications: err.message })); })
-      .finally(() => { if (!controller.signal.aborted) setListLoading((prev) => ({ ...prev, applications: false })); });
-    return () => controller.abort();
-  }, [token, appFilter, appPage, revision]);
+        setErrors((prev) => ({ ...prev, applications: null }));
+        if (background) {
+          const updatedStats = await getCandidateStatsApi(controller.signal);
+          if (!controller.signal.aborted) setStats(updatedStats);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted && !background) setErrors((prev) => ({ ...prev, applications: err.message }));
+      } finally {
+        inFlight = false;
+        if (!controller.signal.aborted) setListLoading((prev) => ({ ...prev, applications: false }));
+      }
+    };
+    setErrors((prev) => ({ ...prev, applications: null }));
+    loadApplications();
+    const refresh = () => {
+      if (activeTab === 'applications' && document.visibilityState === 'visible') loadApplications(true);
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    const timer = activeTab === 'applications' ? setInterval(refresh, 15000) : null;
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      if (timer) clearInterval(timer);
+    };
+  }, [token, appFilter, appPage, revision, activeTab]);
 
   // GET /cvs?page&size -> content render thẻ CV, canViewFile/canDelete điều khiển nút.
   useEffect(() => {
@@ -296,6 +366,19 @@ const CandidateProfile = () => {
         </div>
 
         {notice && <p role="status">{notice}</p>}
+        {applicationId && <section className="profile-hero-card" aria-label="Kết quả ứng tuyển từ email">
+          <h2>Kết quả ứng tuyển từ email</h2>
+          {emailLoading && <p role="status">Đang tải kết quả mới nhất…</p>}
+          {emailError && <div role="alert"><p>{emailError}</p>
+            <button className="btn-action btn-action--primary" onClick={loginForResult}>Đăng nhập tài khoản nhận thư</button>
+          </div>}
+          {!emailError && emailApplication && <>
+            <h3>{emailApplication.job?.title || 'Vị trí ứng tuyển'}</h3>
+            <p>{emailApplication.company?.name}</p>
+            <p>Trạng thái hiện tại: <strong>{STATUS_LABELS[emailApplication.status]?.label || emailApplication.status}</strong></p>
+            <p>Kết quả hiển thị theo cập nhật mới nhất của nhà tuyển dụng.</p>
+          </>}
+        </section>}
         {Object.entries(errors).filter(([, message]) => message).map(([key, message]) => (
           <div key={key} role="alert">
             {message}{' '}
@@ -630,7 +713,7 @@ const CandidateProfile = () => {
                       )}
 
                       {/* GET /applications.content[].interview -> lịch, hình thức và meetingLink. */}
-                      {app.interview && app.status === 'interview_scheduled' && (
+                      {app.interview && ['interview', 'interview_scheduled'].includes(app.status) && (
                         <div className="app-interview-banner">
                           <div className="interview-banner-content">
                             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#7e22ce" strokeWidth="2">

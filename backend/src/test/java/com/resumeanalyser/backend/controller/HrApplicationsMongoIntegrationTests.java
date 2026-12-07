@@ -182,7 +182,7 @@ class HrApplicationsMongoIntegrationTests {
     }
 
     @Test void repeatedUpdatesAppendHistoryAndRetainEarlierEntries() throws Exception {
-        for (String status : List.of("pending", "reviewing", "shortlisted", "interview", "accepted", "rejected")) {
+        for (String status : List.of("pending", "reviewing", "applied", "screening", "shortlisted", "interview", "accepted", "rejected")) {
             var response = request("PATCH", patchPath(applicationId), token, "{\"status\":\"" + status + "\"}");
             assertEquals(200, response.statusCode(), response.body());
         }
@@ -190,9 +190,9 @@ class HrApplicationsMongoIntegrationTests {
         assertNotNull(saved);
         assertEquals("rejected", saved.getString("status"));
         var history = saved.getList("statusHistory", Document.class);
-        assertEquals(7, history.size());
+        assertEquals(9, history.size());
         assertEquals(original.getList("statusHistory", Document.class).getFirst(), history.getFirst());
-        assertEquals(List.of("applied", "pending", "reviewing", "shortlisted", "interview", "accepted", "rejected"),
+        assertEquals(List.of("applied", "applied", "screening", "applied", "screening", "shortlisted", "interview", "accepted", "rejected"),
                 history.stream().map(entry -> entry.getString("status")).toList());
     }
 }

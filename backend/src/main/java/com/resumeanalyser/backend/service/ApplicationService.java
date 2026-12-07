@@ -15,18 +15,21 @@ import org.springframework.stereotype.Service;
 @Service
 public class ApplicationService {
     private static final Set<String> ALLOWED_STATUSES = Set.of(
-            "pending", "reviewing", "shortlisted", "interview", "accepted", "rejected");
+            "applied", "screening", "shortlisted", "interview", "accepted", "rejected");
     private final ApplicationRepository applicationRepository;
     private final JobRepository jobRepository;
     private final RecruiterIdentityService recruiterIdentity;
+    private final CandidateNotificationService notifications;
 
     public ApplicationService(
             ApplicationRepository applicationRepository,
             JobRepository jobRepository,
-            RecruiterIdentityService recruiterIdentity) {
+            RecruiterIdentityService recruiterIdentity,
+            CandidateNotificationService notifications) {
         this.applicationRepository = applicationRepository;
         this.jobRepository = jobRepository;
         this.recruiterIdentity = recruiterIdentity;
+        this.notifications = notifications;
     }
 
     public List<Application> getApplicationsByJob(String jobId, String recruiterUserId) {
@@ -38,7 +41,13 @@ public class ApplicationService {
 
     public Application updateStatus(String applicationId, String newStatus, String recruiterUserId) {
         ObjectId id = resourceId(applicationId, "Application");
-        if (newStatus == null || !ALLOWED_STATUSES.contains(newStatus)) {
+        // Accept older clients, but persist only the status values allowed by MongoDB.
+        String storedStatus = switch (newStatus == null ? "" : newStatus) {
+            case "pending" -> "applied";
+            case "reviewing" -> "screening";
+            default -> newStatus;
+        };
+        if (storedStatus == null || !ALLOWED_STATUSES.contains(storedStatus)) {
             throw new IllegalArgumentException("Invalid application status");
         }
         ObjectId recruiterProfileId = recruiterIdentity.requireProfileId(recruiterUserId);
@@ -48,22 +57,26 @@ public class ApplicationService {
         if (application.getJobId() == null) {
             throw new NotFoundException("Application job not found");
         }
-        requireOwnedJob(application.getJobId(), recruiterProfileId);
+        Job job = requireOwnedJob(application.getJobId(), recruiterProfileId);
         // Atomic field update preserves unknown document fields and appends history without lost updates.
-        return applicationRepository.updateStatus(
+        Application updated = applicationRepository.updateStatus(
                         id,
                         application.getJobId(),
-                        newStatus,
+                        storedStatus,
                         Instant.now(),
                         changedByUserId)
                 .orElseThrow(() -> new NotFoundException("Application not found"));
+        if ("interview".equals(storedStatus)) notifications.interviewInvitation(updated, job, recruiterUserId);
+        else if (Set.of("shortlisted", "accepted", "rejected").contains(storedStatus)) notifications.applicationOutcome(updated, job, recruiterUserId, storedStatus);
+        return updated;
     }
 
-    private void requireOwnedJob(ObjectId id, ObjectId recruiter) {
+    private Job requireOwnedJob(ObjectId id, ObjectId recruiter) {
         Job job = jobRepository.findById(id).orElseThrow(() -> new NotFoundException("Job not found"));
         if (!recruiter.equals(job.getRecruiterId())) {
             throw new ForbiddenException("You cannot manage applications for this job");
         }
+        return job;
     }
 
     private static ObjectId resourceId(String value, String resource) {

@@ -27,7 +27,7 @@
             "bsonType": "objectId"
         },
         "status": {
-            "bsonType": "string"
+            "enum": ["applied", "screening", "shortlisted", "interview", "accepted", "rejected", "withdrawn"]
         },
         "statusHistory": {
             "bsonType": "array",

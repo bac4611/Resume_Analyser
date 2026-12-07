@@ -65,6 +65,49 @@ const mount = (tab = 'applications') => render(
 );
 
 describe('CandidateProfile API integration', () => {
+  it.each([
+    ['shortlisted', 'Đạt vòng sơ loại'], ['interview', 'Phỏng vấn'],
+    ['accepted', 'Trúng tuyển'], ['rejected', 'Đã bị từ chối']
+  ])('loads the current %s outcome identified by the email without changing list totals', async (status, label) => {
+    routes['email-app'] = { ...application, _id: 'email-app', status, job: { title: 'Đơn từ email' } };
+    mount('applications&applicationId=email-app');
+    const section = await screen.findByRole('region', { name: 'Kết quả ứng tuyển từ email' });
+    await waitFor(() => expect(section).toHaveTextContent(label));
+    expect(section).toHaveTextContent('Đơn từ email');
+    expect(screen.getByRole('button', { name: 'Tất cả (32)' })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith('/api/candidates/me/applications/email-app', expect.objectContaining({ headers: { Authorization: 'Bearer candidate-jwt' } }));
+  });
+
+  it('explains a wrong-account email link without revealing another candidate result', async () => {
+    routes['email-app'] = json({ code: 'APPLICATION_NOT_FOUND' }, 404);
+    mount('applications&applicationId=email-app');
+    await screen.findByText(/Đơn trong email không thuộc tài khoản/);
+    expect(screen.getByRole('button', { name: 'Đăng nhập tài khoản nhận thư' })).toBeInTheDocument();
+    expect(screen.queryByText('Trạng thái hiện tại:')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['applied', 'Đã nộp đơn'], ['screening', 'Đang duyệt hồ sơ'], ['shortlisted', 'Đạt vòng sơ loại'],
+    ['interview', 'Phỏng vấn'], ['accepted', 'Trúng tuyển'], ['rejected', 'Đã bị từ chối']
+  ])('renders the HR status %s using the correct candidate label', async (status, label) => {
+    routes.applications = page([{ ...application, status, canWithdraw: status === 'applied' }]);
+    const view = mount();
+    await screen.findByText('React Engineer');
+    expect(view.container.querySelector('.app-status-badge')).toHaveTextContent(label);
+    if (status !== 'applied') expect(screen.queryByRole('button', { name: 'Rút hồ sơ' })).not.toBeInTheDocument();
+  });
+
+  it('refreshes the HR status and filter totals when returning to the candidate tab', async () => {
+    const view = mount();
+    await screen.findByText('Đã nộp đơn');
+    routes.applications = page([{ ...application, status: 'rejected', canWithdraw: false }]);
+    routes.stats = { ...routes.stats, applicationCounts: { ...routes.stats.applicationCounts, applied: 30, rejected: 1 } };
+    fireEvent(window, new Event('focus'));
+    await screen.findByText('Đã bị từ chối');
+    expect(view.container.querySelector('.app-status-badge')).toHaveTextContent('Đã bị từ chối');
+    expect(screen.queryByRole('button', { name: 'Rút hồ sơ' })).not.toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Bị từ chối (1)' });
+  });
   it('uses server totals, preserves zero score and sends page/filter with JWT', async () => {
     mount();
     await screen.findByText('React Engineer');

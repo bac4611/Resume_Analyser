@@ -12,6 +12,42 @@ vi.mock('../../services/hrApplicationsService', () => ({
 describe('HR applications API integration', () => {
   beforeEach(() => vi.resetAllMocks());
 
+  it.each(['applied', 'screening', 'shortlisted', 'interview', 'accepted', 'rejected'])('saves canonical status %s and reloads the persisted result', async (status) => {
+    let storedStatus = status === 'applied' ? 'screening' : 'applied';
+    api.getHrJobsApi.mockResolvedValue([{ id: 'job-id', title: 'Vị trí tuyển dụng' }]);
+    api.getHrApplicationsApi.mockImplementation(async () => [{
+      id: 'application-id', jobId: 'job-id', fullName: 'Ứng viên API', status: storedStatus,
+      appliedAt: '2026-12-06T00:00:00Z'
+    }]);
+    api.updateHrApplicationStatusApi.mockImplementation(async (id, value) => {
+      storedStatus = value; return { id, status: value };
+    });
+    const view = render(<CandidatesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem chi tiết' }));
+    fireEvent.change(screen.getByLabelText('Cập nhật Trạng thái *'), { target: { value: status } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await screen.findByText(status === 'interview' ? 'Đã lưu trạng thái và tạo lời mời phỏng vấn.'
+      : ['shortlisted', 'accepted', 'rejected'].includes(status) ? 'Đã lưu trạng thái và tạo thông báo kết quả cho ứng viên.' : 'Đã lưu trạng thái hồ sơ.');
+    expect(api.updateHrApplicationStatusApi).toHaveBeenCalledWith('application-id', status);
+    view.unmount();
+    render(<CandidatesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem chi tiết' }));
+    expect(screen.getByLabelText('Cập nhật Trạng thái *')).toHaveValue(status);
+  });
+
+  it('keeps the existing status and drawer when saving fails', async () => {
+    api.getHrJobsApi.mockResolvedValue([{ id: 'job-id', title: 'Vị trí tuyển dụng' }]);
+    api.getHrApplicationsApi.mockResolvedValue([{ id: 'application-id', jobId: 'job-id', fullName: 'Ứng viên API', status: 'applied' }]);
+    api.updateHrApplicationStatusApi.mockRejectedValue(new Error('Không thể lưu vào DB'));
+    render(<CandidatesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem chi tiết' }));
+    fireEvent.change(screen.getByLabelText('Cập nhật Trạng thái *'), { target: { value: 'screening' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await screen.findByText('Không thể lưu vào DB');
+    expect(screen.getAllByText('Ứng viên API').find((node) => node.closest('tr')).closest('tr')).toHaveTextContent('Chờ duyệt');
+    expect(screen.getByRole('button', { name: 'Lưu thay đổi' })).not.toBeDisabled();
+  });
+
   it('renders contact data without matching scores and downloads the submitted CV', async () => {
     api.getHrJobsApi.mockResolvedValue([{ id: 'job-id', title: 'Vị trí tuyển dụng' }]);
     api.getHrApplicationsApi.mockResolvedValue([{

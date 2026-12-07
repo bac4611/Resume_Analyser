@@ -22,6 +22,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.resumeanalyser.backend.dto.PageResponse;
 import com.resumeanalyser.backend.dto.candidate.CandidateApplicationDto;
+import com.resumeanalyser.backend.dto.candidate.ApplicationEligibilityDto;
+import com.resumeanalyser.backend.dto.candidate.CreateApplicationRequest;
 import com.resumeanalyser.backend.dto.candidate.CareerDto;
 import com.resumeanalyser.backend.dto.candidate.CvSummaryDto;
 import com.resumeanalyser.backend.dto.candidate.ProfileDto;
@@ -92,6 +94,29 @@ public class CandidateController {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(candidateService.getApplications(user, filter, page, size));
+    }
+
+    @GetMapping("/applications/eligibility")
+    public ResponseEntity<ApplicationEligibilityDto> getApplicationEligibility(@RequestParam String jobId, Authentication authentication) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(candidateService.getApplicationEligibility((User) authentication.getPrincipal(), jobId));
+    }
+
+    @GetMapping("/applications/{applicationId}")
+    public ResponseEntity<CandidateApplicationDto> getApplication(@PathVariable String applicationId, Authentication authentication) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(candidateService.getApplication((User) authentication.getPrincipal(), applicationId));
+    }
+
+    @PostMapping("/applications")
+    public ResponseEntity<CandidateApplicationDto> createApplication(
+            @Valid @RequestBody CreateApplicationRequest request,
+            Authentication authentication) {
+        User user = (User) authentication.getPrincipal();
+        CandidateApplicationDto result = candidateService.createApplication(user, request.jobId(), request.cvId());
+        return ResponseEntity.status(201)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(result);
     }
 
     @PostMapping("/applications/{applicationId}/withdraw")

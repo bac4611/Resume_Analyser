@@ -98,6 +98,39 @@ class CandidateControllerTests {
     }
 
     @Test
+    void createApplication_returnsCreatedAndValidatesBody() throws Exception {
+        String jobId = new ObjectId().toHexString();
+        String cvId = new ObjectId().toHexString();
+        CandidateApplicationDto dto = new CandidateApplicationDto(new ObjectId().toHexString(), cvId, jobId,
+                "applied", Instant.now(), Instant.now(), true, null, null, null, null);
+        when(candidateService.createApplication(any(User.class), eq(jobId), eq(cvId))).thenReturn(dto);
+        mvc.perform(post("/api/candidates/me/applications").header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobId\":\"" + jobId + "\",\"cvId\":\"" + cvId + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("applied"))
+                .andExpect(jsonPath("$.cvId").value(cvId));
+        mvc.perform(post("/api/candidates/me/applications").header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/candidates/me/applications")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void eligibilityReportsExistingApplication() throws Exception {
+        String applicationId = new ObjectId().toHexString();
+        String jobId = new ObjectId().toHexString();
+        when(candidateService.getApplicationEligibility(any(User.class), eq(jobId))).thenReturn(
+                new com.resumeanalyser.backend.dto.candidate.ApplicationEligibilityDto(false, applicationId));
+        mvc.perform(get("/api/candidates/me/applications/eligibility").param("jobId", jobId).header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.canApply").value(false))
+                .andExpect(jsonPath("$.applicationId").value(applicationId));
+    }
+
+    @Test
     void getProfile_success() throws Exception {
         ProfileDto profileDto = new ProfileDto(
                 new ObjectId().toHexString(),

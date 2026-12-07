@@ -23,10 +23,11 @@ import {
 import { getHrJobsApi, getHrApplicationsApi, updateHrApplicationStatusApi, downloadHrCvApi } from '../../services/hrApplicationsService';
 
 const STATUS_LABELS = {
-  applied: 'Đã nộp', pending: 'Chờ duyệt', reviewing: 'Đang xem xét',
+  applied: 'Chờ duyệt', screening: 'Đang xem xét',
   shortlisted: 'Đạt', interview: 'Phỏng vấn', accepted: 'Đã nhận',
   rejected: 'Từ chối', withdrawn: 'Đã rút',
 };
+const normalizeStatus = (status) => ({ pending: 'applied', reviewing: 'screening', interview_scheduled: 'interview' }[status] || status);
 const STATUS_OPTIONS = ['Tất cả trạng thái', ...Object.values(STATUS_LABELS)];
 
 export const CandidatesPage = () => {
@@ -54,8 +55,8 @@ export const CandidatesPage = () => {
             name: app.fullName || 'Chưa cập nhật tên',
             email: app.email || '', phone: app.phone || '',
             position: job.title, campaign: job.title,
-            status: STATUS_LABELS[app.status] || app.status,
-            rawStatus: app.status, cvUrl: app.cvUrl,
+            status: STATUS_LABELS[normalizeStatus(app.status)] || app.status,
+            rawStatus: normalizeStatus(app.status), cvUrl: app.cvUrl,
             applyDate: app.appliedAt ? new Date(app.appliedAt).toLocaleDateString('vi-VN') : 'Chưa cập nhật',
           }));
         }));
@@ -74,7 +75,7 @@ export const CandidatesPage = () => {
   const [selectedCandidate, setSelectedCandidate] = useState(null);
 
   // Form State trong Drawer
-  const [drawerStatus, setDrawerStatus] = useState('Chờ duyệt');
+  const [drawerStatus, setDrawerStatus] = useState('applied');
   const [toastMessage, setToastMessage] = useState('');
 
   // Lọc danh sách ứng viên
@@ -99,7 +100,7 @@ export const CandidatesPage = () => {
   // Mở Drawer xem chi tiết
   const handleOpenDrawer = (candidate) => {
     setSelectedCandidate(candidate);
-    setDrawerStatus(candidate.status);
+    setDrawerStatus(candidate.rawStatus);
     setIsDrawerOpen(true);
   };
 
@@ -112,15 +113,15 @@ export const CandidatesPage = () => {
   const handleSaveStatus = async (e) => {
     e.preventDefault();
     if (!selectedCandidate || saving) return;
-    const rawStatus = Object.keys(STATUS_LABELS).find((key) => STATUS_LABELS[key] === drawerStatus);
-    if (drawerStatus === selectedCandidate.status) { handleCloseDrawer(); return; }
+    if (drawerStatus === selectedCandidate.rawStatus) { handleCloseDrawer(); return; }
     setSaving(true);
     try {
-      const updated = await updateHrApplicationStatusApi(selectedCandidate.id, rawStatus);
+      const updated = await updateHrApplicationStatusApi(selectedCandidate.id, drawerStatus);
       setCandidates((rows) => rows.map((row) => row.id === selectedCandidate.id
         ? { ...row, status: STATUS_LABELS[updated.status] || updated.status, rawStatus: updated.status }
         : row));
-      showToast('Đã lưu trạng thái hồ sơ.');
+      showToast(updated.status === 'interview' ? 'Đã lưu trạng thái và tạo lời mời phỏng vấn.'
+        : ['shortlisted', 'accepted', 'rejected'].includes(updated.status) ? 'Đã lưu trạng thái và tạo thông báo kết quả cho ứng viên.' : 'Đã lưu trạng thái hồ sơ.');
       handleCloseDrawer();
     } catch (error) { showToast(error.message); }
     finally { setSaving(false); }
@@ -504,19 +505,21 @@ export const CandidatesPage = () => {
               {/* Khu vực Cập nhật Trạng thái */}
               <form id="drawer-form" onSubmit={handleSaveStatus} className="space-y-4 pt-2">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase font-mono tracking-wider text-slate-500 dark:text-slate-400">
+                  <label htmlFor="application-status" className="text-xs font-semibold uppercase font-mono tracking-wider text-slate-500 dark:text-slate-400">
                     Cập nhật Trạng thái *
                   </label>
                   <div className="relative">
                     <select
+                      id="application-status"
+                      disabled={saving}
                       value={drawerStatus}
                       onChange={(e) => setDrawerStatus(e.target.value)}
                       className="w-full appearance-none px-4 py-2.5 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium text-[#051A24] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] cursor-pointer"
                     >
-                      <option value={selectedCandidate.status}>{selectedCandidate.status}</option>
+                      <option value={selectedCandidate.rawStatus}>{selectedCandidate.status}</option>
                       {Object.entries(STATUS_LABELS).filter(([key, label]) =>
-                        !['applied', 'withdrawn'].includes(key) && label !== selectedCandidate.status
-                      ).map(([key, label]) => <option key={key} value={label}>{label}</option>)}
+                        key !== 'withdrawn' && key !== selectedCandidate.rawStatus
+                      ).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                     </select>
                     <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>

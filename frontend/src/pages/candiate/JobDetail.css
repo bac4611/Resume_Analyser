@@ -176,9 +176,36 @@
     color: var(--text-inverse)
 }
 
-.job-detail-button--primary:hover {
+.job-detail-button--primary:hover:not(:disabled) {
     background: var(--brand-secondary);
     border-color: var(--brand-secondary)
+}
+
+.job-detail-button:disabled {
+    background: var(--bg-primary);
+    border-color: var(--border-subtle);
+    color: var(--text-secondary);
+    cursor: not-allowed;
+}
+
+.job-detail-expired-notice {
+    display: grid;
+    gap: 6px;
+    margin-top: 12px;
+    color: color-mix(in srgb, var(--status-danger) 75%, var(--text-primary));
+    font-size: 14px;
+}
+
+.job-detail-applied-notice {
+    margin-top: 12px;
+    color: var(--text-primary);
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.job-detail-applied-notice a {
+    color: var(--brand-secondary);
+    text-decoration: underline;
 }
 
 .job-detail-summary-list {

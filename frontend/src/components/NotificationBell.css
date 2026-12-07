@@ -1,0 +1,21 @@
+.candidate-notifications { position: relative; }
+.candidate-notifications-trigger { display: inline-flex; position: relative; align-items: center; justify-content: center; width: 40px; height: 40px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); color: var(--text-primary); cursor: pointer; }
+.candidate-notifications-trigger:hover { background: var(--bg-primary); }
+.candidate-notifications-trigger:focus-visible, .candidate-notifications-panel button:focus-visible { outline: 2px solid var(--brand-secondary); outline-offset: 2px; }
+.candidate-notifications-count { position: absolute; top: -6px; right: -6px; display: inline-flex; justify-content: center; min-width: 18px; padding: 1px 4px; border-radius: 10px; background: #2563EB; color: #FFFFFF; font-size: 10px; font-weight: 600; }
+.candidate-notifications-panel { position: fixed; z-index: 110; top: 76px; right: max(12px, calc((100vw - 1200px) / 2)); width: min(380px, calc(100vw - 24px)); max-height: min(70vh, 520px); overflow-y: auto; background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: 14px; box-shadow: 0 12px 32px #0f1e3620; animation: notification-open 150ms ease-out; }
+.candidate-notifications-panel header { display: flex; align-items: center; justify-content: space-between; padding: 16px; border-bottom: 1px solid var(--border-subtle); }
+.candidate-notifications-panel h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.candidate-notifications-panel header button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--text-primary); cursor: pointer; }
+.candidate-notifications-panel ul { margin: 0; padding: 0; list-style: none; }
+.candidate-notification-item { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 100%; padding: 16px; border: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; color: var(--text-primary); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.candidate-notification-item.is-unread { background: color-mix(in srgb, var(--brand-secondary) 7%, var(--bg-surface)); }
+.candidate-notification-item:hover { background: var(--bg-primary); }
+.candidate-notification-item strong { font-size: 14px; }
+.candidate-notification-item span { font-size: 14px; line-height: 1.5; }
+.candidate-notification-item time, .candidate-notification-item small { color: color-mix(in srgb, var(--text-secondary) 80%, var(--text-primary)); font-size: 12px; }
+.candidate-notifications-state { padding: 20px 16px; font-size: 14px; }
+.candidate-notifications-state button { min-height: 36px; margin-top: 8px; padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface); color: var(--text-primary); cursor: pointer; }
+@keyframes notification-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .candidate-notifications-panel { animation: none; } }
+@media (max-width: 640px) { .candidate-notifications-trigger { width: 34px; height: 34px; } }

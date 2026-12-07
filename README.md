@@ -9,6 +9,10 @@ trước lần deploy đầu tiên.
 
 Xem [cấu trúc CI/CD và hướng dẫn cấu hình](.github/README.md).
 
+HR chuyển đơn sang phỏng vấn, đạt sơ loại, trúng tuyển hoặc từ chối sẽ tạo thông báo
+cho candidate và email HTML màu xanh tương ứng. Mỗi loại chỉ gửi một lần cho mỗi đơn.
+Xem [cấu hình Gmail SMTP và hàng đợi email](backend/MAIL_SETUP.md).
+
 Docker Compose có sẵn Prometheus và Grafana với dashboard backend tự nạp.
 Xem [hướng dẫn monitoring](monitoring/README.md).
 

@@ -24,6 +24,7 @@ class ApplicationServiceTests {
     @Mock ApplicationRepository applications;
     @Mock JobRepository jobs;
     @Mock RecruiterIdentityService recruiterIdentity;
+    @Mock CandidateNotificationService notifications;
     ApplicationService service;
     ObjectId userId = new ObjectId(), owner = new ObjectId(), jobId = new ObjectId(), appId = new ObjectId();
     Job job;
@@ -31,7 +32,7 @@ class ApplicationServiceTests {
 
     @BeforeEach
     void setup() {
-        service = new ApplicationService(applications, jobs, recruiterIdentity);
+        service = new ApplicationService(applications, jobs, recruiterIdentity, notifications);
         lenient().when(recruiterIdentity.requireProfileId(userId.toHexString())).thenReturn(owner);
         lenient().when(recruiterIdentity.requireUserId(userId.toHexString())).thenReturn(userId);
         job = new Job();
@@ -97,7 +98,7 @@ class ApplicationServiceTests {
     }
 
     @Test void rejectsNullAndUnsupportedStatus() {
-        for (String status : new String[]{null, "", "SHORTLISTED", "applied", "invalid"}) {
+        for (String status : new String[]{null, "", "SHORTLISTED", "withdrawn", "invalid"}) {
             assertThrows(IllegalArgumentException.class, () -> service.updateStatus(appId.toHexString(), status, userId.toHexString()));
         }
         verifyNoInteractions(applications, jobs);
@@ -120,18 +121,19 @@ class ApplicationServiceTests {
         verify(applications, never()).updateStatus(any(), any(), any(), any(), any());
     }
 
-    @ParameterizedTest @ValueSource(strings = {"pending", "reviewing", "shortlisted", "interview", "accepted", "rejected"})
+    @ParameterizedTest @ValueSource(strings = {"applied", "screening", "pending", "reviewing", "shortlisted", "interview", "accepted", "rejected"})
     void updatesEveryAllowedStatusWithoutReplacingDocument(String status) {
+        String storedStatus = switch (status) { case "pending" -> "applied"; case "reviewing" -> "screening"; default -> status; };
         when(applications.findById(appId)).thenReturn(Optional.of(application));
         when(jobs.findById(jobId)).thenReturn(Optional.of(job));
         Instant before = Instant.now();
-        when(applications.updateStatus(eq(appId), eq(jobId), eq(status), any(Instant.class), eq(userId)))
+        when(applications.updateStatus(eq(appId), eq(jobId), eq(storedStatus), any(Instant.class), eq(userId)))
                 .thenAnswer(invocation -> {
                     Instant changedAt = invocation.getArgument(3);
                     assertFalse(changedAt.isBefore(before));
                     assertFalse(changedAt.isAfter(Instant.now()));
                     Application updated = new Application();
-                    updated.setStatus(status);
+                    updated.setStatus(storedStatus);
                     updated.setUpdatedAt(changedAt);
                     return Optional.of(updated);
                 });
@@ -139,7 +141,10 @@ class ApplicationServiceTests {
         var oldCv = application.getCvId();
         var oldCandidate = application.getCandidateId();
         var result = service.updateStatus(appId.toHexString(), status, userId.toHexString());
-        assertEquals(status, result.getStatus());
+        assertEquals(storedStatus, result.getStatus());
+        if ("interview".equals(storedStatus)) verify(notifications).interviewInvitation(result, job, userId.toHexString());
+        else if (java.util.Set.of("shortlisted", "accepted", "rejected").contains(storedStatus)) verify(notifications).applicationOutcome(result, job, userId.toHexString(), storedStatus);
+        else verifyNoInteractions(notifications);
         assertNotNull(result.getUpdatedAt());
         assertEquals(jobId, application.getJobId());
         assertEquals(oldCv, application.getCvId());

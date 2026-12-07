@@ -38,7 +38,7 @@ function App() {
             <Route path="candidate" element={<CandidatePage />} />
             <Route path="candidate/jobs/:jobId" element={<JobDetail />} />
             <Route path="candidate/companies/:companyId" element={<CompanyDetail />} />
-            <Route path="candidate/profile" element={<CandidateProfile />} />
+            <Route path="candidate/profile" element={<RequireAuth><CandidateProfile /></RequireAuth>} />
             <Route path="profile" element={<Navigate to="/candidate/profile" replace />} />
             <Route
               path="cv"

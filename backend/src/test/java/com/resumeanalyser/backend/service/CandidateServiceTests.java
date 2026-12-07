@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -40,6 +41,7 @@ import com.resumeanalyser.backend.dto.candidate.StatsDto;
 import com.resumeanalyser.backend.dto.candidate.UpdateProfileRequest;
 import com.resumeanalyser.backend.exception.BadRequestException;
 import com.resumeanalyser.backend.exception.ConflictException;
+import org.springframework.dao.DuplicateKeyException;
 import com.resumeanalyser.backend.exception.ForbiddenException;
 import com.resumeanalyser.backend.exception.NotFoundException;
 import com.resumeanalyser.backend.exception.UnsupportedFileTypeException;
@@ -62,6 +64,155 @@ import com.resumeanalyser.backend.repository.UserRepository;
 
 @ExtendWith(MockitoExtension.class)
 class CandidateServiceTests {
+
+    @Test
+    void emailApplicationCannotBeReadByAnotherCandidate() {
+        when(profileRepository.findByUserId(userObjectId)).thenReturn(Optional.of(existingProfile));
+        Application app = new Application();
+        app.setId(new ObjectId());
+        app.setCandidateId(new ObjectId());
+        when(applicationRepository.findById(app.getId())).thenReturn(Optional.of(app));
+        assertThrows(NotFoundException.class, () -> candidateService.getApplication(activeCandidate, app.getId().toHexString()));
+    }
+
+    @Test
+    void emailApplicationReadsLatestPersistedStatus() {
+        when(profileRepository.findByUserId(userObjectId)).thenReturn(Optional.of(existingProfile));
+        Application app = new Application();
+        app.setId(new ObjectId());
+        app.setCandidateId(candidateProfileId);
+        when(applicationRepository.findById(app.getId())).thenReturn(Optional.of(app));
+        for (String status : List.of("shortlisted", "interview", "accepted", "rejected")) {
+            app.setStatus(status);
+            assertEquals(status, candidateService.getApplication(activeCandidate, app.getId().toHexString()).status());
+        }
+    }
+
+    private Job applicationJob(String status, Instant deadline) {
+        when(profileRepository.findByUserId(userObjectId)).thenReturn(Optional.of(existingProfile));
+        Job job = new Job();
+        job.setId(new ObjectId());
+        job.setTitle("Java Developer");
+        job.setStatus(status);
+        job.setDeadline(deadline);
+        when(jobRepository.findById(job.getId())).thenReturn(Optional.of(job));
+        return job;
+    }
+
+    private Cv applicationCv(ObjectId owner) throws IOException {
+        Cv cv = new Cv();
+        cv.setId(new ObjectId());
+        cv.setCandidateId(owner);
+        Path file = tempUploadDir.resolve("application.pdf");
+        Files.writeString(file, "%PDF-1.4 test");
+        cv.setSource(new Cv.Source("uploaded", "application.pdf", file.toString(), "application/pdf"));
+        when(cvRepository.findById(cv.getId())).thenReturn(Optional.of(cv));
+        return cv;
+    }
+
+    @Test
+    void createApplication_blocksSameJobRegardlessOfApplicationStatus() throws Exception {
+        Job job = applicationJob("published", null);
+        Cv cv = applicationCv(candidateProfileId);
+        for (String status : List.of("applied", "pending", "screening", "reviewing", "shortlisted", "interview", "interview_scheduled", "rejected", "accepted", "withdrawn")) {
+            Application active = new Application();
+            active.setId(new ObjectId());
+            active.setJobId(job.getId());
+            active.setStatus(status);
+            when(applicationRepository.findByJobIdAndCandidateId(job.getId(), candidateProfileId)).thenReturn(Optional.of(active));
+            assertThrows(ConflictException.class, () -> candidateService.createApplication(activeCandidate,
+                    job.getId().toHexString(), cv.getId().toHexString()));
+            assertFalse(candidateService.getApplicationEligibility(activeCandidate, job.getId().toHexString()).canApply());
+        }
+        verify(applicationRepository, never()).insert(any(Application.class));
+    }
+
+    @Test
+    void createApplication_allowsMultipleJobsWhileAnotherApplicationIsPendingOrRejected() throws Exception {
+        Job first = applicationJob("published", null);
+        Job second = applicationJob("published", null);
+        Cv cv = applicationCv(candidateProfileId);
+        List<Application> stored = new ArrayList<>();
+        when(applicationRepository.insert(any(Application.class))).thenAnswer(call -> {
+            Application application = call.getArgument(0); stored.add(application); return application;
+        });
+        when(applicationRepository.findByJobIdAndCandidateId(any(ObjectId.class), eq(candidateProfileId)))
+                .thenAnswer(call -> stored.stream().filter(app -> app.getJobId().equals(call.getArgument(0))).findFirst());
+        candidateService.createApplication(activeCandidate, first.getId().toHexString(), cv.getId().toHexString());
+        assertTrue(candidateService.getApplicationEligibility(activeCandidate, second.getId().toHexString()).canApply());
+        candidateService.createApplication(activeCandidate, second.getId().toHexString(), cv.getId().toHexString());
+        assertEquals(2, stored.size());
+        assertEquals("applied", stored.get(0).getStatus());
+        assertEquals("applied", stored.get(1).getStatus());
+        stored.get(0).setStatus("rejected");
+        assertFalse(candidateService.getApplicationEligibility(activeCandidate, first.getId().toHexString()).canApply());
+        assertThrows(ConflictException.class, () -> candidateService.createApplication(activeCandidate,
+                first.getId().toHexString(), cv.getId().toHexString()));
+    }
+
+    @Test
+    void createApplication_storesOwnedCvAndAppearsInApplications() throws Exception {
+        Job job = applicationJob("published", Instant.now().plusSeconds(3600));
+        Cv cv = applicationCv(candidateProfileId);
+        when(applicationRepository.insert(any(Application.class))).thenAnswer(call -> call.getArgument(0));
+        CandidateApplicationDto result = candidateService.createApplication(activeCandidate,
+                job.getId().toHexString(), cv.getId().toHexString());
+        assertEquals("applied", result.status());
+        assertEquals(cv.getId().toHexString(), result.cvId());
+        assertTrue(result.canWithdraw());
+        org.mockito.ArgumentCaptor<Application> stored = org.mockito.ArgumentCaptor.forClass(Application.class);
+        verify(applicationRepository).insert(stored.capture());
+        assertEquals(candidateProfileId, stored.getValue().getCandidateId());
+        assertEquals(userObjectId, stored.getValue().getStatusHistory().getFirst().changedBy());
+        when(mongoTemplate.count(any(Query.class), eq(Application.class))).thenReturn(1L);
+        when(mongoTemplate.find(any(Query.class), eq(Application.class))).thenReturn(List.of(stored.getValue()));
+        assertEquals(result._id(), candidateService.getApplications(activeCandidate, "all", 0, 10).getContent().getFirst()._id());
+    }
+
+    @Test
+    void createApplication_rejectsAnotherCandidatesCv() throws Exception {
+        Job job = applicationJob("published", null);
+        Cv cv = applicationCv(new ObjectId());
+        assertThrows(NotFoundException.class, () -> candidateService.createApplication(activeCandidate,
+                job.getId().toHexString(), cv.getId().toHexString()));
+        verify(applicationRepository, never()).insert(any(Application.class));
+    }
+
+    @Test
+    void createApplication_rejectsClosedAndExpiredJobs() {
+        Job job = applicationJob("closed", null);
+        String cvId = new ObjectId().toHexString();
+        assertThrows(ConflictException.class, () -> candidateService.createApplication(activeCandidate, job.getId().toHexString(), cvId));
+        job.setStatus("published");
+        job.setDeadline(Instant.now().minusSeconds(1));
+        assertThrows(ConflictException.class, () -> candidateService.createApplication(activeCandidate, job.getId().toHexString(), cvId));
+        verify(applicationRepository, never()).insert(any(Application.class));
+    }
+
+    @Test
+    void createApplication_rejectsDuplicateAndConcurrentInsert() throws Exception {
+        Job job = applicationJob("published", null);
+        Cv cv = applicationCv(candidateProfileId);
+        when(applicationRepository.findByJobIdAndCandidateId(job.getId(), candidateProfileId))
+                .thenReturn(Optional.of(new Application()));
+        assertThrows(ConflictException.class, () -> candidateService.createApplication(activeCandidate,
+                job.getId().toHexString(), cv.getId().toHexString()));
+        verify(applicationRepository, never()).insert(any(Application.class));
+        when(applicationRepository.findByJobIdAndCandidateId(job.getId(), candidateProfileId)).thenReturn(Optional.empty());
+        when(applicationRepository.insert(any(Application.class))).thenThrow(new DuplicateKeyException("duplicate"));
+        assertThrows(ConflictException.class, () -> candidateService.createApplication(activeCandidate,
+                job.getId().toHexString(), cv.getId().toHexString()));
+    }
+
+    @Test
+    void createApplication_rejectsMissingFile() throws Exception {
+        Job job = applicationJob("published", null);
+        Cv cv = applicationCv(candidateProfileId);
+        Files.delete(Path.of(cv.getSource().getFileUrl()));
+        assertThrows(ConflictException.class, () -> candidateService.createApplication(activeCandidate,
+                job.getId().toHexString(), cv.getId().toHexString()));
+        verify(applicationRepository, never()).insert(any(Application.class));
+    }
 
     @Mock
     CandidateProfileRepository profileRepository;

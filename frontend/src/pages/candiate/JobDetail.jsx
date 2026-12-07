@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getCompanyDetailApi, getJobDetailApi } from '../../services/jobsService';
+import { getApplicationEligibilityApi } from '../../services/candidateService';
+import { useAuth } from '../../context/AuthContext';
+import { getJobAvailability, parseJobDate } from '../../ultis/jobAvailability';
 import './JobDetail.css';
 
 const formatSalary = (salary) => {
@@ -26,8 +29,8 @@ const employmentTypeLabels = {
 
 const formatDate = (date) => {
   if (!date) return 'Chưa cập nhật';
-  const parsedDate = new Date(date);
-  return Number.isNaN(parsedDate.getTime())
+  const parsedDate = parseJobDate(date);
+  return !parsedDate
     ? 'Chưa cập nhật'
     : new Intl.DateTimeFormat('vi-VN', { dateStyle: 'long' }).format(parsedDate);
 };
@@ -51,10 +54,73 @@ const getSkillList = (requirements, key) => {
 const JobDetail = () => {
   const { jobId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { token, user } = useAuth();
   const [job, setJob] = useState(null);
   const [company, setCompany] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [now, setNow] = useState(Date.now);
+  const availability = getJobAvailability(job, now);
+  const [eligibility, setEligibility] = useState(null);
+  const [checkRevision, setCheckRevision] = useState(0);
+  const checkApplication = Boolean(token && (user?.role || 'candidate') === 'candidate');
+  const currentEligibility = eligibility?.jobId === jobId && eligibility?.token === token ? eligibility : null;
+  const alreadyApplied = checkApplication && currentEligibility?.canApply === false;
+  const checkingApplication = checkApplication && (!currentEligibility || currentEligibility.checking);
+  const checkError = checkApplication && currentEligibility?.error;
+  const applyDisabled = alreadyApplied || !availability.canApply || checkingApplication || Boolean(checkError);
+  const applyLabel = alreadyApplied ? 'Đã ứng tuyển' : !availability.canApply ? availability.label
+    : checkingApplication ? 'Đang kiểm tra…' : checkError ? 'Chưa thể ứng tuyển' : 'Ứng tuyển ngay';
+
+  useEffect(() => {
+    let current = true;
+    let inFlight = false;
+    if (!checkApplication) return undefined;
+    const check = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      setEligibility((previous) => ({
+        ...(previous?.jobId === jobId && previous?.token === token ? previous : {}),
+        jobId, token, checking: true, error: null
+      }));
+      try {
+        const result = await getApplicationEligibilityApi(jobId);
+        if (current) setEligibility({ ...result, jobId, token, checking: false, error: null });
+      } catch (error) {
+        if (current) setEligibility((previous) => ({
+          ...(previous?.jobId === jobId && previous?.token === token ? previous : {}),
+          jobId, token, checking: false, error
+        }));
+      } finally { inFlight = false; }
+    };
+    const refresh = () => { if (document.visibilityState === 'visible') check(); };
+    check();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      current = false;
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [jobId, token, checkApplication, checkRevision]);
+
+  useEffect(() => {
+    let timer;
+    const deadline = parseJobDate(job?.deadline);
+    const refresh = () => {
+      setNow(Date.now());
+      clearTimeout(timer);
+      const delay = deadline ? deadline.getTime() - Date.now() : 0;
+      if (delay > 0) timer = setTimeout(refresh, Math.min(delay + 1, 2147483647));
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [job?.deadline]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -135,6 +201,19 @@ const JobDetail = () => {
             <span className="job-detail-eyebrow">{job.category || 'Cơ hội nghề nghiệp'}</span>
             {/* HIỂN THỊ API: các field job.title, job.category, job.location và job.employmentType */}
             <h1>{job.title}</h1>
+            {alreadyApplied && <p className="job-detail-applied-notice" role="status">
+              Bạn đã ứng tuyển công việc này. Không thể nộp lại, kể cả khi đơn đã bị từ chối.
+              {' '}<Link to="/candidate/profile?tab=applications">Xem đơn đã ứng tuyển</Link>
+            </p>}
+            {checkError && <div role="alert" className="job-detail-applied-notice">
+              <p>{checkError.message}</p>
+              {checkError.status === 401 ? <Link to="/login" state={{ from: location }}>Đăng nhập lại</Link>
+                : <button type="button" className="job-detail-back" onClick={() => setCheckRevision((value) => value + 1)}>Kiểm tra lại đơn ứng tuyển</button>}
+            </div>}
+            {!availability.canApply && <p className="job-detail-expired-notice" role="status">
+              <strong>{availability.label}</strong>
+              <span>{availability.expired ? 'Tin tuyển dụng đã hết hạn nhận hồ sơ.' : 'Tin tuyển dụng không còn nhận hồ sơ.'}</span>
+            </p>}
             <div className="job-detail-meta" aria-label="Thông tin tóm tắt">
               <span>{formatLocation(job.location)}</span>
               <span>{employmentTypeLabels[job.employmentType] || 'Toàn thời gian'}</span>
@@ -187,9 +266,9 @@ const JobDetail = () => {
 
           <aside className="job-detail-side-column">
             <section className="job-detail-panel job-detail-summary-panel">
-              <Link to="/cv" className="job-detail-button job-detail-button--primary job-detail-apply-button">
+              {applyDisabled ? <button type="button" disabled className="job-detail-button job-detail-button--primary job-detail-apply-button">{applyLabel}</button> : <Link to={`/cv?jobId=${encodeURIComponent(jobId)}`} className="job-detail-button job-detail-button--primary job-detail-apply-button">
                 Ứng tuyển ngay
-              </Link>
+              </Link>}
               <dl className="job-detail-summary-list">
                 <div><dt>Mức lương</dt><dd>{formatSalary(job.salary)}</dd></div>
                 <div><dt>Kinh nghiệm</dt><dd>{formatExperience(job.experience)}</dd></div>
@@ -210,7 +289,9 @@ const JobDetail = () => {
           </aside>
         </div>
       </div>
-      <div className="job-detail-mobile-apply"><Link to="/cv" className="job-detail-button job-detail-button--primary">Ứng tuyển ngay</Link></div>
+      <div className="job-detail-mobile-apply">{applyDisabled
+        ? <button type="button" disabled className="job-detail-button job-detail-button--primary">{applyLabel}</button>
+        : <Link to={`/cv?jobId=${encodeURIComponent(jobId)}`} className="job-detail-button job-detail-button--primary">Ứng tuyển ngay</Link>}</div>
     </main>
   );
 };

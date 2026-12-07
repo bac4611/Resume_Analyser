@@ -60,11 +60,22 @@ export const getCandidateStatsApi = (signal) =>
 export const getCandidateApplicationsApi = ({ filter = 'all', page = 0, size = 10, signal } = {}) =>
   request(`${CANDIDATE_API}/applications?${new URLSearchParams({ filter, page, size })}`, { signal });
 
+export const getCandidateApplicationApi = (id, signal) =>
+  request(`${CANDIDATE_API}/applications/${encodeURIComponent(id)}`, { signal });
+
 /** POST /api/candidates/me/applications/{applicationId}/withdraw, không có body.
  * Trả ApplicationDto status=withdrawn; giữ đơn trong lịch sử.
  */
 export const withdrawApplicationApi = (applicationId) =>
   request(`${CANDIDATE_API}/applications/${encodeURIComponent(applicationId)}/withdraw`, { method: 'POST' });
+
+export const createApplicationApi = ({ jobId, cvId }) =>
+  request(`${CANDIDATE_API}/applications`, { method: 'POST', body: { jobId, cvId } });
+
+export const getApplicationEligibilityApi = (jobId) => request(`${CANDIDATE_API}/applications/eligibility?${new URLSearchParams({ jobId })}`);
+
+export const getCandidateNotificationsApi = (signal) => request(`${CANDIDATE_API}/notifications`, { signal });
+export const markCandidateNotificationReadApi = (id) => request(`${CANDIDATE_API}/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' });
 
 /** GET /api/candidates/me/cvs?page=0&size=10 → PageResponse<CvSummaryDto>.
  * content chứa source.fileName, skills, parseInfo, canViewFile, canDelete,

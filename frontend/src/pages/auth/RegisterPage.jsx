@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import './Register.css';
 import { registerApi } from '../../services/authService';
 import Logo from '../../components/common/Logo';
 
 const RegisterPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [role, setRole] = useState('candidate');
   const [showPassword, setShowPassword] = useState(false);
 
@@ -34,10 +35,10 @@ const RegisterPage = () => {
       setSuccessMessage('Đăng ký tài khoản thành công! Đang chuyển đến trang đăng nhập...');
 
       setTimeout(() => {
-        navigate('/login')
+        navigate('/login', { state: location.state })
       }, 1500);
     } catch(err){
-      setErrorMessage(err.messange)
+      setErrorMessage(err.message)
     } finally {
       setLoading(false)
     }
@@ -77,7 +78,7 @@ const RegisterPage = () => {
         </div>
 
         <div className="auth-tabs">
-          <button type="button" className="auth-tab" onClick={() => navigate('/login')}>Đăng nhập</button>
+          <button type="button" className="auth-tab" onClick={() => navigate('/login', { state: location.state })}>Đăng nhập</button>
           <button type="button" className="auth-tab active">Đăng ký</button>
         </div>
         {/* Thông báo lỗi nếu có */}
@@ -170,7 +171,7 @@ const RegisterPage = () => {
         </div>
 
         <p className="auth-footer">
-          Đã có tài khoản? <Link to="/login">Đăng nhập</Link>
+          Đã có tài khoản? <Link to="/login" state={location.state}>Đăng nhập</Link>
         </p>
       </div>
     </div>

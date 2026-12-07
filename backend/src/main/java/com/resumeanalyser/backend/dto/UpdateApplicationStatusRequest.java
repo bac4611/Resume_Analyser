@@ -5,6 +5,6 @@ import jakarta.validation.constraints.Pattern;
 
 public record UpdateApplicationStatusRequest(
         @NotBlank
-        @Pattern(regexp = "pending|reviewing|shortlisted|interview|accepted|rejected",
+        @Pattern(regexp = "applied|screening|pending|reviewing|shortlisted|interview|accepted|rejected",
                 message = "Invalid application status") String status
 ) {}

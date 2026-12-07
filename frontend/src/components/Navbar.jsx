@@ -6,6 +6,7 @@ import './Navbar.css';
 
 import logoLight from '../assets/transparent-logo 1.svg';
 import logoDark from '../assets/transparent-dark.svg';
+import NotificationBell from './NotificationBell';
 
 
 /**
@@ -22,7 +23,7 @@ import logoDark from '../assets/transparent-dark.svg';
 const Navbar = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, isAuthenticated, logout } = useAuth();
+  const { user, token, isAuthenticated, logout } = useAuth();
   const [isDark, setIsDark] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef(null);
@@ -135,6 +136,7 @@ const Navbar = () => {
 
           {/* Nhóm tài khoản: Avatar Trang cá nhân (nếu đã đăng nhập) hoặc Đăng nhập / Đăng ký (nếu chưa) */}
           <div className="navbar-group navbar-group--auth">
+            {isAuthenticated && (user?.role || 'candidate') === 'candidate' && <NotificationBell key={token} />}
             {isAuthenticated ? (
               <div className="navbar-user-container" ref={menuRef}>
                 <button

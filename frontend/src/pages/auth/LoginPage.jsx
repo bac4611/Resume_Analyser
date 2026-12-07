@@ -32,7 +32,7 @@ const LoginPage = () => {
 
       // Quay lại trang người dùng định mở trước khi được yêu cầu đăng nhập
       if (redirectPath) {
-        navigate(redirectPath, { replace: true });
+        navigate(redirectPath + (location.state.from.search || '') + (location.state.from.hash || ''), { replace: true });
       } else if (data.role === 'candidate') {
         navigate('/candidate/profile');
       } else if (data.role === 'recruiter') {
@@ -85,7 +85,7 @@ const LoginPage = () => {
 
         <div className="auth-tabs">
           <button type="button" className="auth-tab active">Đăng nhập</button>
-          <button type="button" className="auth-tab" onClick={() => navigate('/register')}>Đăng ký</button>
+          <button type="button" className="auth-tab" onClick={() => navigate('/register', { state: location.state })}>Đăng ký</button>
         </div>
 
         {/* Thông báo lỗi nếu có */}
@@ -164,7 +164,7 @@ const LoginPage = () => {
         </div>
 
         <p className="auth-footer">
-          Chưa có tài khoản? <Link to="/register">Đăng ký</Link>
+          Chưa có tài khoản? <Link to="/register" state={location.state}>Đăng ký</Link>
         </p>
       </div>
     </div>
